@@ -5,9 +5,20 @@ changelog in `mainnet/`.
 
 ## Unreleased
 
+The host tools no longer need Python. `p2p-identity`, `snapshot-group`,
+`verify-rpc`, `validate-data-archive` and `validate-l1-snapshot` are now Bash
+scripts with the same commands, options and checks: replace
+`python3 scripts/NAME.py` with `./scripts/NAME.sh` (for example
+`./scripts/snapshot-group.sh start`). `add-l2reth-peer.sh` talks to the Reth
+IPC socket through `socat` (or a netcat with `-U`). The host now needs Bash
+4.4+, `flock` and the `sqlite3` command-line tool (for L1 Interface snapshot
+restores) instead of Python; see [Before You Start](README.md#before-you-start).
+Timestamps in snapshot metadata must use the `YYYY-MM-DDTHH:MM:SS[.fff]Z` form
+that published manifests already use.
+
 L2Reth now requires an independent persistent P2P key. **Before the first
 restart, snapshot restore or reset after this upgrade**, run
-`python3 scripts/p2p-identity.py init` with the existing data still present.
+`./scripts/p2p-identity.sh init` with the existing data still present.
 It copies the old `l2reth/discovery-secret` when available, preserving the node
 ID. Custom identities can be imported with `--import-key`; existing destination
 keys are never overwritten. See [P2P Identity](docs/p2p-identity.md) for migration,
@@ -23,20 +34,20 @@ NAT and port overrides in `L2RETH_EXTRA_ARGS` must move to the dedicated setting
 Snapshots must exclude `discovery-secret` and all other node identity files.
 
 The deployment guide now separates fresh sync, grouped restore, startup progress
-and RPC verification. `snapshot-group.py list` fetches pinned manifests and
+and RPC verification. `snapshot-group.sh list` fetches pinned manifests and
 shows components, heights, sizes and compatible images. With `.env` present
 (or `--env-file`), it checks local identity/image/upstream compatibility without
 starting services or downloading archives; otherwise it reports `NOT CHECKED`.
 
 Snapshot groups now use a schema-2 catalog and immutable manifests with explicit
 missing components, archive checksums, release identity and dependency
-checkpoints. Use `python3 scripts/snapshot-group.py list`, then `restore GROUP_ID`.
+checkpoints. Use `./scripts/snapshot-group.sh list`, then `restore GROUP_ID`.
 The group catalog is published as `testnet/group-index.json`
 (`SNAPSHOT_GROUP_INDEX_URL` overrides it) and must exist before these commands
 can list or restore groups. The schema-1 component index stays at
 `testnet/index.json`, the default of the legacy `restore-snapshot.sh`.
 
-Use `python3 scripts/snapshot-group.py start` for cold startup and recovery.
+Use `./scripts/snapshot-group.sh start` for cold startup and recovery.
 It waits for Dogecoin initial sync, L1 startup/replay readiness, and recorded
 checkpoint hashes before starting downstream services. While waiting, it warns
 when the Dogecoin or L1 Interface container restarts or stops, for example
@@ -53,7 +64,7 @@ Apply this entrypoint change during a maintenance window:
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 docker compose create --force-recreate l2reth-node
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 `create` refreshes the container without starting it; the helper then performs
@@ -73,7 +84,7 @@ L2Reth now defaults to a 16 GB memory cap (`L2RETH_MEM_LIMIT=16g`), up from
 8 GB. **On a host with less than 64 GB of memory, set `L2RETH_MEM_LIMIT` in
 `.env` before you upgrade: `6g` on a 32 GB host.** See
 [Memory](README.md#memory). A value you already set is kept. Apply it with
-`python3 scripts/snapshot-group.py start` during a maintenance window. This
+`./scripts/snapshot-group.sh start` during a maintenance window. This
 applies changed limits and stops L1/L2 while upstream checks run.
 
 ### Testnet: what to do
@@ -110,8 +121,8 @@ key and start:
 
 ```bash
 # Less than 64 GB of memory: set L2RETH_MEM_LIMIT in .env first (6g on 32 GB).
-python3 scripts/p2p-identity.py init
-python3 scripts/snapshot-group.py start
+./scripts/p2p-identity.sh init
+./scripts/snapshot-group.sh start
 ```
 
 Both helpers write under `DATA_ROOT`: the key directory, a lock file and the
@@ -132,7 +143,7 @@ from the repository root** — cron jobs, systemd units, deploy or monitoring
 scripts: after the pull, `docker compose --env-file .env.testnet ...` there
 fails with "no configuration file provided". Change them to run in `testnet/`
 without `--env-file`. Startup jobs should run
-`cd /path/to/repo/testnet && python3 scripts/snapshot-group.py start`, allowing
+`cd /path/to/repo/testnet && ./scripts/snapshot-group.sh start`, allowing
 the foreground process enough time to finish upstream synchronization. Do not
 schedule it as a periodic health check: it stops L1/L2 on every invocation.
 
@@ -162,8 +173,8 @@ Recommended follow-ups:
 
 - Set `INTERNAL_BIND_ADDR=127.0.0.1` unless another host needs the Dogecoin
   RPC or L1 Interface ports.
-- Restore a selected group with `python3 scripts/snapshot-group.py restore GROUP_ID --no-start`,
-  then run `python3 scripts/snapshot-group.py start`. The component script
+- Restore a selected group with `./scripts/snapshot-group.sh restore GROUP_ID --no-start`,
+  then run `./scripts/snapshot-group.sh start`. The component script
   `restore-snapshot.sh` is only for legacy component restores from
   `testnet/index.json` and direct archives, described in
   [Snapshots and Recovery](docs/snapshots.md#legacy-component-restore);
@@ -188,7 +199,7 @@ syncs from scratch while the existing data stays unused. Correct
   `testnet/`. Set `DATA_ROOT` to the recorded absolute path, without the
   trailing `/l2reth`.
 
-`p2p-identity.py` and `snapshot-group.py` also refuse a `DATA_ROOT` inside this
+`p2p-identity.sh` and `snapshot-group.sh` also refuse a `DATA_ROOT` inside this
 repository, even when the comparison is clean. Move that directory out once,
 during the maintenance window:
 
@@ -196,8 +207,8 @@ during the maintenance window:
 docker compose stop
 sudo mv /recorded/absolute/data/root /your/mounted/data/path/dogeos-testnet
 # Set DATA_ROOT=/your/mounted/data/path/dogeos-testnet in .env, then:
-python3 scripts/p2p-identity.py init
-python3 scripts/snapshot-group.py start
+./scripts/p2p-identity.sh init
+./scripts/snapshot-group.sh start
 ```
 
 `mv` is immediate within one filesystem; across filesystems it copies all
@@ -222,9 +233,9 @@ not affected.
   `v0.3.0-beta.1c-ca.20261021.1-stateroot` (DogeOS69/dogeos-rollup-node
   `59bcd0ef`, which pins Reth with the trie seek-boundary fix), pinned by
   digest (`@sha256:ae9af79d…`) for reproducible deployments, as in RPC Package
-  v0.1.1-testnet. Chain data is kept; `snapshot-group.py start` pulls the image
+  v0.1.1-testnet. Chain data is kept; `snapshot-group.sh start` pulls the image
   and recreates `l2reth-node`.
-- **Snapshots.** `scripts/snapshot-group.py` selects one schema-2 group, pins
+- **Snapshots.** `scripts/snapshot-group.sh` selects one schema-2 group, pins
   its component archives, checks compatibility and restores with dependency
   checkpoints. Use it for current deployments. The component script remains
   an internal restore mechanism and a documented legacy recovery tool.

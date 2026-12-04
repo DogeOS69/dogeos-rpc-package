@@ -47,7 +47,7 @@ A first-time operator does not need another node or a confirmed block number.
 Run in this network's directory:
 
 ```bash
-python3 scripts/verify-rpc.py
+./scripts/verify-rpc.sh
 ```
 
 The helper only reads RPC data. It checks both chain IDs against package genesis,

@@ -19,10 +19,10 @@ image compatibility, data checkpoints and upstream requirements. Archives keep
 their independent component layouts; they are not nested inside one large tar.
 
 ```bash
-python3 scripts/snapshot-group.py list
+./scripts/snapshot-group.sh list
 # Select an ID printed by list, or explicitly use latest.
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
+./scripts/snapshot-group.sh start
 ```
 
 `list` fetches the catalog and its checksum-verified group manifests, but no
@@ -46,8 +46,9 @@ none triggers an automatic fallback to another group or a data reset.
 
 Use `--env-file PATH` for a different env file and `--index-url HTTPS_URL` for a
 catalog mirror. `SNAPSHOT_GROUP_INDEX_URL` is a process-environment override, not an
-`.env` service setting. The host needs Python 3.9+ with SQLite, Bash, Docker
-Compose, curl, GNU tar/coreutils and jq (or the pinned jq helper image).
+`.env` service setting. The host needs Bash 4.4+, Docker
+Compose, curl, GNU tar/coreutils, `flock`, the `sqlite3` command-line tool and jq
+(or the pinned jq helper image). Python is not needed.
 
 ## Independent Snapshots and Missing Components
 
@@ -65,7 +66,7 @@ are never fetched from another group:
 No snapshot is required for a fresh node. Start it without accessing a catalog:
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Snapshot absence does not remove requirements for genesis, protocol context,
@@ -143,7 +144,7 @@ by a group. Prefer group restore for normal recovery.
 ```bash
 ./scripts/restore-snapshot.sh --list
 ./scripts/restore-snapshot.sh --no-start l2reth
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Use `--index-url HTTPS_URL` or `SNAPSHOT_INDEX_URL` for a mirror of the
@@ -218,8 +219,8 @@ must test restore/start and historical data reads with the intended image.
 ### With a Compatible Snapshot
 
 ```bash
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
+./scripts/snapshot-group.sh start
 ```
 
 Use `--force` only when intentionally replacing nonempty bind-mounted data;
@@ -244,7 +245,7 @@ use a validated group restore with `--force` for grouped recovery.
 
 ```bash
 ./scripts/reset-chain-data.sh
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Keep backups until sync and RPC behavior are verified. Mainnet cold startup

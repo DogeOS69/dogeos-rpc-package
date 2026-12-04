@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Component restore from the schema-1 component index (<network>/index.json),
 # or from an explicit archive. Snapshot groups have their own schema-2 catalog
-# (<network>/group-index.json), read by snapshot-group.py, so both formats are
+# (<network>/group-index.json), read by snapshot-group.sh, so both formats are
 # published side by side. See docs/snapshot-publishing.md in this directory.
 NETWORK=testnet
 DEFAULT_INDEX_BASE="https://dogeos-rpc-snapshots.s3.us-west-2.amazonaws.com"
@@ -27,8 +27,8 @@ Examples:
 
 Legacy component restore from the schema-1 component index. Snapshot groups,
 which add dependency checkpoints, are restored with:
-  python3 scripts/snapshot-group.py list
-  python3 scripts/snapshot-group.py restore GROUP_ID
+  ./scripts/snapshot-group.sh list
+  ./scripts/snapshot-group.sh restore GROUP_ID
 The newest component snapshot in the index that is compatible with
 docker-compose.yml is used.
 
@@ -59,8 +59,9 @@ Environment overrides:
   L2RETH_SNAPSHOT_URL, L2RETH_SNAPSHOT_SHA256, L2RETH_SNAPSHOT_CACHE_DIR
                           Earlier l2reth overrides; still honored.
 
-Requirements: bash, curl, docker, sha256sum, GNU tar, and jq (run from the
-ghcr.io/jqlang/jq image when jq is not installed), and Python 3.
+Requirements: bash, curl, docker, sha256sum, GNU tar, jq (run from the
+ghcr.io/jqlang/jq image when jq is not installed) and, for L1 Interface
+snapshots, the sqlite3 command-line tool.
 
 Archives contain chain data only. Genesis, configuration, credentials, and
 peer settings always come from this package.
@@ -162,7 +163,6 @@ require_command curl
 require_command docker
 require_command sha256sum
 require_command tar
-require_command python3
 
 COMPOSE=(docker compose -f "$NETWORK_DIR/docker-compose.yml" --project-directory "$NETWORK_DIR" --env-file "$ENV_FILE_ABS")
 
@@ -176,7 +176,7 @@ DATA_ROOT="$(compose_json | config_data_root)"
 [ -n "${DATA_ROOT:-}" ] || fail "cannot determine DATA_ROOT from the Compose configuration"
 if [ "$LIST" = false ] && [ "${DOGEOS_GROUP_RESTORE:-}" != 1 ] &&
    [ -e "$DATA_ROOT/.snapshot-group-state.json" ]; then
-  fail "data is managed by a snapshot group; use snapshot-group.py restore to preserve dependency metadata"
+  fail "data is managed by a snapshot group; use snapshot-group.sh restore to preserve dependency metadata"
 fi
 echo "Using env file: $ENV_FILE_ABS (NETWORK=$NETWORK, DATA_ROOT=$DATA_ROOT)"
 
@@ -184,8 +184,7 @@ echo "Using env file: $ENV_FILE_ABS (NETWORK=$NETWORK, DATA_ROOT=$DATA_ROOT)"
 # downloading anything. The result specifies the network historical-file requirement.
 L1_HISTORICAL=none
 if [ "$COMPONENT" = l1-interface ]; then
-  require_command python3
-  L1_HISTORICAL="$(compose_json | python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" \
+  L1_HISTORICAL="$(compose_json | bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" \
     config --network "$NETWORK")" || fail "L1 Interface data layout does not match this package"
 fi
 
@@ -253,7 +252,7 @@ fetch_index() {
     fail "snapshot index is not valid JSON: $INDEX_URL"
   if [ "${header%%$'\t'*}" = 2 ]; then
     fail "$INDEX_URL is a schema-2 snapshot group catalog; restore groups with:
-  python3 scripts/snapshot-group.py restore GROUP_ID"
+  ./scripts/snapshot-group.sh restore GROUP_ID"
   fi
   [ "${header%%$'\t'*}" = 1 ] ||
     fail "unsupported snapshot index schema_version: ${header%%$'\t'*}"
@@ -486,7 +485,7 @@ elif [ -d "$TARGET_DIR" ] && has_existing_data "$TARGET_DIR" && [ "$FORCE" != tr
 fi
 
 if [ "$COMPONENT" = l2reth ]; then
-  python3 "$NETWORK_DIR/scripts/p2p-identity.py" check --env-file "$ENV_FILE_ABS"
+  bash "$NETWORK_DIR/scripts/p2p-identity.sh" check --env-file "$ENV_FILE_ABS"
 fi
 mkdir -p "$DATA_ROOT_ABS"
 [ -w "$DATA_ROOT_ABS" ] || fail "DATA_ROOT is not writable by the current user: $DATA_ROOT_ABS"
@@ -611,10 +610,10 @@ fi
 # state, and missing required data. L1 uses its stricter fixed-layout validator.
 echo "Validating archive layout (reads the whole archive)..."
 if [ "$COMPONENT" = l1-interface ]; then
-  python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" archive "$ARCHIVE_PATH" \
+  bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" archive "$ARCHIVE_PATH" \
     --network "$NETWORK" --historical "$L1_HISTORICAL" || fail "invalid L1 Interface snapshot layout"
 else
-  python3 "$NETWORK_DIR/scripts/validate-data-archive.py" "$ARCHIVE_PATH" \
+  bash "$NETWORK_DIR/scripts/validate-data-archive.sh" "$ARCHIVE_PATH" \
     --component "$COMPONENT" --network "$NETWORK" || fail "invalid data archive"
 fi
 
@@ -690,7 +689,7 @@ else
     if [ "${DOGEOS_GROUP_RESTORE:-}" = 1 ]; then
       L1_REPLAY_ARGS=(--replay "$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -c '.replay')")
     fi
-    python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" extracted "$EXTRACTED" \
+    bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" extracted "$EXTRACTED" \
       --network "$NETWORK" --historical "$L1_HISTORICAL" ${L1_REPLAY_ARGS[@]+"${L1_REPLAY_ARGS[@]}"} ||
       fail "invalid L1 Interface snapshot data"
   fi
@@ -739,7 +738,7 @@ if [ "$START_AFTER_RESTORE" = true ]; then
     # keep an existing container attached to the previous volume.
     "${COMPOSE[@]}" up -d --force-recreate dogecoin-node
   fi
-  python3 "$NETWORK_DIR/scripts/snapshot-group.py" start --env-file "$ENV_FILE_ABS"
+  bash "$NETWORK_DIR/scripts/snapshot-group.sh" start --env-file "$ENV_FILE_ABS"
   echo
   "${COMPOSE[@]}" ps
 else
@@ -753,7 +752,7 @@ else
     echo "Restore complete. Stopped services: $STOPPED_SERVICES"
     echo "Start the stack later with:"
   fi
-  printf '  python3 %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.py" "$ENV_FILE_ABS"
+  printf '  %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.sh" "$ENV_FILE_ABS"
 fi
 
 echo

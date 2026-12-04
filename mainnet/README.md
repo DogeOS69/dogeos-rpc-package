@@ -45,20 +45,23 @@ complete**. It is not a runnable mainnet installation today.
 ### Prerequisites
 
 Use a Linux host with Docker Engine running and Docker Compose **2.24+**.
-The host scripts need Bash, Python **3.9+ with SQLite**, curl, GNU tar/coreutils,
-jq and `findmnt` (util-linux). Install these with your host's package manager
-before proceeding.
+The host scripts are Bash only (no Python): they need Bash **4.4+**, curl,
+GNU tar/coreutils, jq, `flock` and `findmnt` (util-linux), and the `sqlite3`
+command-line tool for L1 Interface snapshot restores. Install these with your
+host's package manager before proceeding (on Debian/Ubuntu:
+`apt-get install curl jq sqlite3 util-linux`).
 Your login user must be able to run Docker commands. Check:
 
 ```bash
 docker compose version
 docker info --format '{{.DockerRootDir}}'
-python3 -c 'import sys, sqlite3; assert sys.version_info >= (3, 9); print(sys.version, "SQLite", sqlite3.sqlite_version)'
 bash --version
 curl --version
 tar --version
 stat --version
 jq --version
+sqlite3 --version
+flock --version
 findmnt --version
 ```
 
@@ -104,7 +107,7 @@ Before any snapshot restore or startup, generate a persistent key or migrate
 an existing node's key:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The key lives at `${DATA_ROOT}/l2reth-identity/discovery-secret`, outside
@@ -127,9 +130,9 @@ a public inbound endpoint is optional and separate from outbound allowlisting.
 For a new node, prefer a compatible group containing all three components:
 
 ```bash
-python3 scripts/snapshot-group.py list
+./scripts/snapshot-group.sh list
 # Replace GROUP_ID with a group marked MATCH after reviewing components/sizes.
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
 ```
 
 Groups can omit any component. The list checks metadata and, when `.env`
@@ -147,7 +150,7 @@ state. See [Snapshots and Recovery](docs/snapshots.md).
 ### Start, Observe and Verify
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Keep this foreground process alive, preferably using tmux. It stops L1/L2,
@@ -194,7 +197,7 @@ Dogecoin P2P is `22556`, RPC `22555`.
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 # Start again, preserving data and using dependency checks:
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Follow the [changelog](CHANGELOG.md) for upgrades. Preserve `.env` and data.

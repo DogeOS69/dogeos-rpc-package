@@ -51,20 +51,23 @@ its limit is restarted.
 ## Before You Start
 
 Use a Linux host with Docker Engine running and Docker Compose **2.24+**.
-The host scripts need Bash, Python **3.9+ with SQLite**, curl, GNU tar/coreutils,
-jq and `findmnt` (util-linux). Install these with your host's package manager
-before proceeding.
+The host scripts are Bash only (no Python): they need Bash **4.4+**, curl,
+GNU tar/coreutils, jq, `flock` and `findmnt` (util-linux), and the `sqlite3`
+command-line tool for L1 Interface snapshot restores. Install these with your
+host's package manager before proceeding (on Debian/Ubuntu:
+`apt-get install curl jq sqlite3 util-linux`).
 Your login user must be able to run Docker commands. Check:
 
 ```bash
 docker compose version
 docker info --format '{{.DockerRootDir}}'
-python3 -c 'import sys, sqlite3; assert sys.version_info >= (3, 9); print(sys.version, "SQLite", sqlite3.sqlite_version)'
 bash --version
 curl --version
 tar --version
 stat --version
 jq --version
+sqlite3 --version
+flock --version
 findmnt --version
 ```
 
@@ -134,7 +137,7 @@ Before any snapshot restore or startup, generate a persistent key or migrate
 an existing node's key:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The key lives at `${DATA_ROOT}/l2reth-identity/discovery-secret`, outside
@@ -178,7 +181,7 @@ Syncing from genesis takes hours and needs a 64 GB host; see
 **With snapshots:** first list the available groups:
 
 ```bash
-python3 scripts/snapshot-group.py list
+./scripts/snapshot-group.sh list
 ```
 
 Each group shows its components (or `absent`), capture times, checkpoint
@@ -192,7 +195,7 @@ be compared across services.
 Replace `GROUP_ID` with the selected ID:
 
 ```bash
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
 ```
 
 A group may omit any component; the omitted service uses eligible existing
@@ -210,7 +213,7 @@ Keep this foreground command running, preferably in a persistent terminal
 session such as tmux on a remote host:
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 The helper starts Dogecoin and waits for initial sync, then starts L1 Interface
@@ -271,7 +274,7 @@ A growing L2 block height alone is not proof that the node is ready for users.
 Follow [Verify Your RPC Node](docs/verify-node.md) to check the chain ID, sync
 status, peers, head lag and a common block hash against a trusted DogeOS
 reference RPC **before routing traffic**. The default reference is
-`https://rpc.testnet.dogeos.com`; run `python3 scripts/verify-rpc.py` for three
+`https://rpc.testnet.dogeos.com`; run `./scripts/verify-rpc.sh` for three
 checks over at least one minute. Keep monitoring head lag afterwards.
 
 ## Everyday Operations
@@ -285,7 +288,7 @@ docker compose logs --tail=100 l2reth-node
 # Stop the stack, keeping its data
 docker compose stop l2reth-node l1-interface dogecoin-node
 # Start again with dependency checks
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 After editing `.env`, use `start` during a maintenance window to apply changes;
@@ -334,6 +337,6 @@ pinned there.
 | `docker-compose.yml` | Services, images, ports, data layout, and the one-time download of the pre-v0.3.0 testnet history for L1 Interface |
 | `env.example` | Template for your `.env` |
 | `config/` | Chain and service configuration, maintained by the package: `dogecoin.conf`, `l2reth-genesis.json`, `protocol_context.json`, `l2reth.env` (peers, P2P network ID, L1 endpoint, blob archive), `l1-interface.env` |
-| `scripts/` | Service entrypoints (including the L2Reth flags for this version), `snapshot-group.py` (group selection, restore and ordered startup), `restore-snapshot.sh`, `reset-chain-data.sh`, `add-l2reth-peer.sh`, `check.sh` |
+| `scripts/` | Service entrypoints (including the L2Reth flags for this version), `snapshot-group.sh` (group selection, restore and ordered startup), `restore-snapshot.sh`, `reset-chain-data.sh`, `add-l2reth-peer.sh`, `check.sh` |
 | `docs/` | Operations, snapshots and recovery, snapshot publishing, history |
 | `CHANGELOG.md` | What changed and what operators must do |

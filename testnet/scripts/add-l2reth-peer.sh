@@ -24,6 +24,8 @@ Optional environment variables:
   L2RETH_IPC_PATH        IPC path inside the container (default: /tmp/reth.ipc)
   PEER_CONNECT_TIMEOUT   TCP probe timeout in seconds (default: 3)
   PEER_VERIFY_TIMEOUT    P2P verification timeout in seconds (default: 30)
+
+Requires jq and socat (or a netcat that supports -U) on the Docker host.
 EOF
 }
 
@@ -55,10 +57,19 @@ container="${L2RETH_CONTAINER:-$(docker compose --project-directory "$NETWORK_DI
   exit 1
 }
 
-command -v python3 >/dev/null 2>&1 || {
-  echo "ERROR: python3 is required on the Docker host" >&2
+command -v jq >/dev/null 2>&1 || {
+  echo "ERROR: jq is required on the Docker host" >&2
   exit 1
 }
+if command -v socat >/dev/null 2>&1; then
+  ipc_client=socat
+elif command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -- '-U'; then
+  ipc_client=nc
+else
+  echo "ERROR: socat (or a netcat with -U support) is required to reach the Reth IPC socket;" >&2
+  echo "install it, for example: apt-get install socat" >&2
+  exit 1
+fi
 
 if [[ "$requested_enode" =~ [[:space:]] ]]; then
   echo "ERROR: the enode contains whitespace or an embedded line break" >&2
@@ -86,166 +97,125 @@ echo "Container PID:   $container_pid"
 echo "IPC socket:      $host_ipc"
 echo "Requested enode: $requested_enode"
 
-python3 - "$host_ipc" "$requested_enode" "$connect_timeout" "$verify_timeout" <<'PY'
-import json
-import re
-import socket
-import sys
-import time
-from urllib.parse import urlsplit
+fail() {
+  echo "ERROR: $1" >&2
+  exit "${2:-1}"
+}
 
+# Parse enode://<128-hex node ID>@<host>:<port>[?discport=...].
+enode_pattern='^enode://([^@/?#]*)@(\[[^]/?#]*\]|[^]:/?#[]*)(:([^/?#]*))?([/?#].*)?$'
+if [[ "$requested_enode" != enode://* ]]; then
+  fail "peer URL must use the enode:// scheme" 2
+fi
+[[ "$requested_enode" =~ $enode_pattern ]] || fail "enode must contain a hostname/IP and port" 2
+node_id="${BASH_REMATCH[1]}"
+host="${BASH_REMATCH[2]}"
+port="${BASH_REMATCH[4]}"
+[[ "$node_id" =~ ^[0-9a-fA-F]{128}$ ]] ||
+  fail "enode node ID must contain exactly 128 hexadecimal characters" 2
+host="${host#[}"
+host="${host%]}"
+[ -n "$host" ] && [ -n "$port" ] || fail "enode must contain a hostname/IP and port" 2
+[[ "$port" =~ ^[0-9]+$ ]] && [ "$((10#$port))" -le 65535 ] ||
+  fail "invalid enode endpoint: port out of range 0-65535" 2
+port="$((10#$port))"
 
-ipc_path = sys.argv[1]
-requested_enode = sys.argv[2]
-connect_timeout = float(sys.argv[3])
-verify_timeout = float(sys.argv[4])
+mapfile -t addresses < <(getent ahostsv4 "$host" 2>/dev/null | awk '$2 == "STREAM" && !seen[$1]++ { print $1 }')
+[ "${#addresses[@]}" -gt 0 ] || fail "cannot resolve $host"
+echo "Resolved IPv4:   $(IFS=,; printf '%s' "${addresses[*]}" | sed 's/,/, /g')"
 
-
-def fail(message, code=1):
-    print(f"ERROR: {message}", file=sys.stderr)
-    raise SystemExit(code)
-
-
-parsed = urlsplit(requested_enode)
-if parsed.scheme != "enode":
-    fail("peer URL must use the enode:// scheme", 2)
-
-node_id = parsed.username or ""
-if not re.fullmatch(r"[0-9a-fA-F]{128}", node_id):
-    fail("enode node ID must contain exactly 128 hexadecimal characters", 2)
-
-try:
-    host = parsed.hostname
-    port = parsed.port
-except ValueError as error:
-    fail(f"invalid enode endpoint: {error}", 2)
-
-if not host or port is None:
-    fail("enode must contain a hostname/IP and port", 2)
-
-try:
-    address_info = socket.getaddrinfo(
-        host,
-        port,
-        family=socket.AF_INET,
-        type=socket.SOCK_STREAM,
-    )
-except socket.gaierror as error:
-    fail(f"cannot resolve {host}: {error}")
-
-addresses = []
-for item in address_info:
-    ip = item[4][0]
-    if ip not in addresses:
-        addresses.append(ip)
-
-print(f"Resolved IPv4:   {', '.join(addresses)}")
-
-selected_ip = None
-errors = []
-for ip in addresses:
-    try:
-        with socket.create_connection((ip, port), timeout=connect_timeout):
-            selected_ip = ip
-            break
-    except OSError as error:
-        errors.append(f"{ip}:{port}: {error}")
-
-if selected_ip is None:
-    fail(
-        "none of the resolved P2P endpoints is reachable:\n  "
-        + "\n  ".join(errors)
-    )
+selected_ip=""
+errors=""
+for ip in "${addresses[@]}"; do
+  if timeout "$connect_timeout" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$ip" "$port" 2>/dev/null; then
+    selected_ip="$ip"
+    break
+  fi
+  errors+=$'\n'"  $ip:$port: connection failed or timed out"
+done
+[ -n "$selected_ip" ] || fail "none of the resolved P2P endpoints is reachable:$errors"
 
 # Reth versions differ in their support for DNS names in admin_* peer methods.
 # Use the verified NLB frontend IP for the runtime IPC update.
-runtime_enode = f"enode://{node_id}@{selected_ip}:{port}"
-print(f"Reachable IP:    {selected_ip}:{port}")
-print(f"Runtime enode:   {runtime_enode}")
+runtime_enode="enode://$node_id@$selected_ip:$port"
+echo "Reachable IP:    $selected_ip:$port"
+echo "Runtime enode:   $runtime_enode"
 
-request_id = 0
+request_id=0
 
+# ipc_rpc <method> <params-json>: print the JSON-RPC response object. Reth
+# answers each IPC request with one newline-terminated JSON document.
+ipc_rpc() {
+  local method="$1" params="$2" payload response="" line deadline
+  request_id=$((request_id + 1))
+  payload="$(jq -nc --arg method "$method" --argjson params "$params" --argjson id "$request_id" \
+    '{jsonrpc: "2.0", id: $id, method: $method, params: $params}')"
+  if [ "$ipc_client" = socat ]; then
+    coproc IPC { exec socat -t 15 - "UNIX-CONNECT:$host_ipc" 2>/dev/null; }
+  else
+    coproc IPC { exec nc -U "$host_ipc" 2>/dev/null; }
+  fi
+  printf '%s\n' "$payload" >&"${IPC[1]}"
+  deadline=$((SECONDS + 15))
+  while [ "$SECONDS" -lt "$deadline" ] && [ "${#response}" -lt 16777216 ]; do
+    IFS= read -r -t 15 line <&"${IPC[0]}" || break
+    response+="$line"
+    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$response"; then
+      kill "$IPC_PID" 2>/dev/null || true
+      wait "$IPC_PID" 2>/dev/null || true
+      printf '%s\n' "$response"
+      return 0
+    fi
+  done
+  kill "$IPC_PID" 2>/dev/null || true
+  wait "$IPC_PID" 2>/dev/null || true
+  fail "IPC returned no complete JSON response for $method"
+}
 
-def rpc(method, params):
-    global request_id
-    request_id += 1
-    request = {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "method": method,
-        "params": params,
-    }
-    payload = json.dumps(request, separators=(",", ":")).encode() + b"\n"
+# call <method> <params-json> [required]
+call() {
+  local response
+  response="$(ipc_rpc "$1" "$2")" || exit 1
+  if jq -e 'has("error")' >/dev/null <<<"$response"; then
+    if [ -n "${3:-}" ]; then
+      echo "ERROR: $1: $(jq -c '.error' <<<"$response")"
+      exit 1
+    fi
+    echo "WARNING: $1: $(jq -c '.error' <<<"$response")"
+  else
+    echo "$1: $(jq -c '.result' <<<"$response")"
+  fi
+}
 
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(15)
-    try:
-        client.connect(ipc_path)
-        client.sendall(payload)
-        response_data = b""
-        while len(response_data) < 16 * 1024 * 1024:
-            chunk = client.recv(1024 * 1024)
-            if not chunk:
-                break
-            response_data += chunk
-            try:
-                return json.loads(response_data.decode().strip())
-            except json.JSONDecodeError:
-                continue
-    finally:
-        client.close()
-
-    fail(f"IPC returned no complete JSON response for {method}")
-
-
-def call(method, params, required=False):
-    response = rpc(method, params)
-    if "error" in response:
-        level = "ERROR" if required else "WARNING"
-        print(f"{level}: {method}: {json.dumps(response['error'])}")
-        if required:
-            raise SystemExit(1)
-    else:
-        print(f"{method}: {response.get('result')!r}")
-    return response
-
-
+params="$(jq -nc --arg enode "$runtime_enode" '[$enode]')"
 # Removal is keyed by node identity, so the reachable replacement endpoint can
 # remove an older DNS/IP entry carrying the same public key.
-call("admin_removePeer", [runtime_enode])
-call("admin_removeTrustedPeer", [runtime_enode])
-call("admin_addPeer", [runtime_enode], required=True)
-call("admin_addTrustedPeer", [runtime_enode], required=True)
+call admin_removePeer "$params"
+call admin_removeTrustedPeer "$params"
+call admin_addPeer "$params" required
+call admin_addTrustedPeer "$params" required
 
-deadline = time.monotonic() + verify_timeout
-while True:
-    peers_response = rpc("admin_peers", [])
-    if "error" in peers_response:
-        fail(f"admin_peers failed: {json.dumps(peers_response['error'])}")
-
-    peers = peers_response.get("result") or []
-    matching = [
-        peer
-        for peer in peers
-        if node_id.lower() in str(peer.get("enode", "")).lower()
-    ]
-    if matching:
-        print("Connected peer:")
-        print(json.dumps(matching, indent=2))
-        print("SUCCESS: the Reth node is connected to the replacement peer")
-        break
-
-    if time.monotonic() >= deadline:
-        peer_count = rpc("net_peerCount", [])
-        print(f"Current net_peerCount response: {json.dumps(peer_count)}")
-        fail(
-            "the peer was injected but did not connect before the verification "
-            "timeout; check client logs for genesis/network/handshake errors",
-            3,
-        )
-
-    time.sleep(2)
-PY
+deadline=$((SECONDS + ${verify_timeout%.*}))
+while :; do
+  peers_response="$(ipc_rpc admin_peers '[]')" || exit 1
+  if jq -e 'has("error")' >/dev/null <<<"$peers_response"; then
+    fail "admin_peers failed: $(jq -c '.error' <<<"$peers_response")"
+  fi
+  matching="$(jq --arg id "$(printf '%s' "$node_id" | tr 'A-F' 'a-f')" \
+    '[(.result // [])[] | select((.enode // "" | tostring | ascii_downcase) | contains($id))]' <<<"$peers_response")"
+  if [ "$(jq 'length' <<<"$matching")" -gt 0 ]; then
+    echo "Connected peer:"
+    printf '%s\n' "$matching"
+    echo "SUCCESS: the Reth node is connected to the replacement peer"
+    break
+  fi
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    peer_count="$(ipc_rpc net_peerCount '[]')" || exit 1
+    echo "Current net_peerCount response: $(jq -c . <<<"$peer_count")"
+    fail "the peer was injected but did not connect before the verification timeout; check client logs for genesis/network/handshake errors" 3
+  fi
+  sleep 2
+done
 
 cat <<'EOF'
 

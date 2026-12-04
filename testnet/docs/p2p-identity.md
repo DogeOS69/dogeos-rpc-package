@@ -1,7 +1,7 @@
 # Persistent L2 P2P Identity and Allowlisting
 
 Run commands from this network directory using the same `.env` as deployment.
-The key helper needs Python 3.9+ and Docker Compose.
+The key helper needs Bash, Docker Compose, jq (or the pinned jq helper image) and `flock`.
 Initialization and checks resolve Compose configuration without a running node.
 Mainnet commands require the release configuration, which is not yet shipped.
 
@@ -16,7 +16,7 @@ After setting `DATA_ROOT`, initialize the identity **before restoring any
 snapshot, resetting chain data or starting services**:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The default private-key file is `${DATA_ROOT}/l2reth-identity/discovery-secret`.
@@ -30,7 +30,7 @@ writable by the user running `init`. Keep the key mode `0600` (or `0400`).
 status without printing the key. To import your own key from a private file instead:
 
 ```bash
-python3 scripts/p2p-identity.py init --import-key /your/private/existing-key
+./scripts/p2p-identity.sh init --import-key /your/private/existing-key
 ```
 
 Import accepts a 32-byte hex private key, optionally prefixed with `0x` or
@@ -56,14 +56,14 @@ if [ -e "$NEW_P2P_KEY" ] || [ -L "$NEW_P2P_KEY" ]; then
 else
   devp2p key generate "$NEW_P2P_KEY"
 fi
-python3 scripts/p2p-identity.py init --import-key "$NEW_P2P_KEY"
+./scripts/p2p-identity.sh init --import-key "$NEW_P2P_KEY"
 ```
 
 Create the private parent directory first. `devp2p key generate` can overwrite
 an existing file, so retain the guard above. The package helper copies the key
 to the configured persistent path and refuses to replace a different identity.
 Alternatively, set `L2RETH_P2P_KEY_FILE` to an existing canonical private file
-and run `python3 scripts/p2p-identity.py check` to validate the mount and key.
+and run `./scripts/p2p-identity.sh check` to validate the mount and key.
 For an existing node, preserve its original key using the migration below.
 
 ## Existing Node Migration
@@ -76,7 +76,7 @@ causes an error; locate and explicitly import the original key. If your old
 setup passed a P2P key via `L2RETH_EXTRA_ARGS`, remove that override and import
 its key before continuing. The script will not silently rotate an identity.
 
-`init` creates the key directory under `DATA_ROOT`, and `snapshot-group.py`
+`init` creates the key directory under `DATA_ROOT`, and `snapshot-group.sh`
 later reads the key and writes its lock and journal there. If Docker created
 `DATA_ROOT`, it belongs to root: run both with `sudo`, and use the same user
 each time.
@@ -86,8 +86,8 @@ window to recreate containers with the new mount. Then verify the public key
 from native node information against your existing allowlist record:
 
 ```bash
-python3 scripts/p2p-identity.py check
-python3 scripts/snapshot-group.py start
+./scripts/p2p-identity.sh check
+./scripts/snapshot-group.sh start
 ```
 
 Keep `DATA_ROOT` and `L2RETH_P2P_KEY_FILE` stable. Moving to another disk or host
@@ -105,7 +105,7 @@ secp256k1 raw-hex key format. After initialization/migration, resolve the file
 actually mounted by Compose, including any custom `L2RETH_P2P_KEY_FILE`:
 
 ```bash
-python3 scripts/p2p-identity.py check
+./scripts/p2p-identity.sh check
 P2P_KEY_FILE=$(docker compose config --format json | jq -er '
   .services["l2reth-node"].volumes[] |
   select(.target == "/run/dogeos/l2reth-p2p.key") | .source')
@@ -169,7 +169,7 @@ before serving traffic. No command here sends an allowlist request to operations
 
 ## Verify Identity After Startup
 
-Use `python3 scripts/snapshot-group.py start` for normal ordered startup.
+Use `./scripts/snapshot-group.sh start` for normal ordered startup.
 L2Reth can initialize its network identity before it has connected to a peer. Upstream synchronization must finish before
 this staged workflow launches L2Reth. Use the offline method above if you need
 the public key earlier; do not bypass dependency checks. Wait for the P2P

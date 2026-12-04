@@ -4,8 +4,9 @@ set -euo pipefail
 # Checks for this network directory, run by CI (.github/workflows/check.yml)
 # and runnable locally: shellcheck on its scripts, its Compose configuration
 # resolved the way an operator runs it, and its documentation links. Needs
-# bash, git, docker with Compose, python3, and shellcheck (or Docker, which
-# runs the shellcheck image instead).
+# bash, git, docker with Compose, jq, sqlite3, flock, and shellcheck (or
+# Docker, which runs the shellcheck image instead). The operator tools are
+# Bash; python3 is needed only here, to run the offline tests.
 
 NETWORK=testnet
 NETWORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -41,9 +42,9 @@ git ls-files -z -co --exclude-standard "$NETWORK" | tar --null -T - -cf - | tar 
 for f in docker-compose.yml env.example README.md CHANGELOG.md \
     scripts/dogecoin_entrypoint.sh scripts/l1-interface_entrypoint.sh \
     scripts/l2reth_entrypoint.sh scripts/restore-snapshot.sh \
-    scripts/reset-chain-data.sh scripts/lib/env.sh scripts/validate-l1-snapshot.py \
-    scripts/snapshot-group.py scripts/validate-data-archive.py scripts/verify-rpc.py scripts/p2p-identity.py \
-    tests/test_l1_snapshot.py tests/test_l2reth_startup.py tests/test_p2p_identity.py \
+    scripts/reset-chain-data.sh scripts/lib/env.sh scripts/lib/tar-members.sh scripts/validate-l1-snapshot.sh \
+    scripts/snapshot-group.sh scripts/validate-data-archive.sh scripts/verify-rpc.sh scripts/p2p-identity.sh \
+    tests/shell.py tests/test_l1_snapshot.py tests/test_l2reth_startup.py tests/test_p2p_identity.py \
     tests/test_snapshot_groups.py tests/test_data_archive.py tests/test_verify_rpc.py docs/group-manifest.example.json; do
   [ -e "$copy/$f" ] || failed "$NETWORK/$f is missing"
 done
@@ -54,7 +55,7 @@ sed -e "s|^DATA_ROOT=.*|DATA_ROOT=$WORK_DIR/data|" \
     -e "s|^DOGECOIN_RPC_PASSWORD=\$|DOGECOIN_RPC_PASSWORD=check|" \
     "$copy/env.example" >"$copy/.env"
 if config="$(cd "$copy" && docker compose config --format json)"; then
-  printf '%s' "$config" | python3 "$NETWORK/scripts/validate-l1-snapshot.py" \
+  printf '%s' "$config" | bash "$NETWORK/scripts/validate-l1-snapshot.sh" \
     config --network "$NETWORK" >/dev/null || failed "L1 Interface fixed data layout"
   printf '%s' "$config" | python3 -c '
 import json, sys
@@ -89,7 +90,7 @@ else
 fi
 
 step "Snapshot group manifest example"
-python3 "$NETWORK/scripts/snapshot-group.py" validate "$NETWORK/docs/group-manifest.example.json" || failed "example manifest"
+bash "$NETWORK/scripts/snapshot-group.sh" validate "$NETWORK/docs/group-manifest.example.json" || failed "example manifest"
 
 step "Snapshot restore, groups and startup tests"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$NETWORK/tests" -v || failed "Offline tests"

@@ -8,7 +8,7 @@ if [ ! -f "$P2P_KEY_FILE" ] || [ -L "$P2P_KEY_FILE" ] ||
    [ ! -r "$P2P_KEY_FILE" ] || [ "$(wc -c < "$P2P_KEY_FILE")" -ne 64 ] ||
    ! grep -Eq '^[0-9a-fA-F]{64}$' "$P2P_KEY_FILE" ||
    grep -Eq '^0{64}$' "$P2P_KEY_FILE"; then
-  echo "ERROR: invalid/missing persistent P2P key; run scripts/p2p-identity.py init on the host." >&2
+  echo "ERROR: invalid/missing persistent P2P key; run scripts/p2p-identity.sh init on the host." >&2
   exit 1
 fi
 P2P_PORT="${L2RETH_P2P_PORT:-30303}"
