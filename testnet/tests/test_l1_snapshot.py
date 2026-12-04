@@ -382,6 +382,14 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual((target / "original").read_text(), "keep me")
         self.assertFalse(list(self.data.glob("l1-interface.backup-*")))
 
+    def test_symlinked_extracted_dir_is_traversed(self):
+        linked = self.root / "l1-symlink"
+        linked.symlink_to(self.source)
+        self.validator.validate_extracted(linked, self.history)
+        (self.source / "replay.sqlite-wal").write_bytes(b"wal")
+        with self.assertRaisesRegex(ValidationError, "uncheckpointed SQLite"):
+            self.validator.validate_extracted(linked, self.history)
+
 
 if __name__ == "__main__":
     unittest.main()

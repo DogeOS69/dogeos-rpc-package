@@ -802,6 +802,52 @@ stack_init() {{ :; }}
     def test_restore_requires_a_group(self):
         self.fails(self.sh('sg_main restore', extra=self.cli_package()), "explicit group id or latest")
 
+    def test_doge_check_points_checks_all_checkpoints_even_when_exec_reads_stdin(self):
+        bindir = self.dir / "doge-stdin-bin"
+        good_hash = "a" * 64
+        bad_hash = "f" * 64
+        write_executable(bindir / "docker", f"""#!/usr/bin/env bash
+# Simulate `docker compose exec -T` consuming stdin from the calling shell.
+cat >/dev/null
+height="${{@: -1}}"
+if [ "$height" = 100 ]; then
+  printf '%s\\n' "{good_hash}"
+else
+  printf '%s\\n' "{bad_hash}"
+fi
+""")
+        env = dict(self.env)
+        env["PATH"] = f"{bindir}:{env['PATH']}"
+        points = json.dumps([{"height": 100, "hash": good_hash}, {"height": 99, "hash": good_hash}])
+        result = call("snapshot-group.sh",
+                      'SG_EXTERNAL_DOGE=""; SG_COMPOSE=(docker compose); check_points "$1" 200 doge_hash',
+                      points, env=env)
+        self.fails(result, "checkpoint hash mismatch at height 99")
+
+    def test_has_data_follows_symlinked_component_dir(self):
+        real_l2 = self.dir / "external-l2reth"
+        (real_l2 / "db").mkdir(parents=True)
+        (real_l2 / "db/mdbx.dat").write_text("chain")
+        (self.path / "l2reth").symlink_to(real_l2)
+        result = self.sh('has_data "$SG_DATA/l2reth"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Replacing upstream while retaining symlinked L2 data must be rejected.
+        group = manifest()
+        group["components"]["l2reth"] = None
+        self.fails(self.sh('restore "$1" "" 1', json.dumps(group)),
+                   "cannot replace upstream while retaining live l2reth data")
+
+    def test_manifest_rejects_float_integers_and_invalid_calendar_dates(self):
+        raw_float = json.dumps(manifest()).replace('"size_bytes": 100', '"size_bytes": 100.0', 1)
+        self.fails(self.sh('validate_manifest "$1"', raw_float), "size_bytes")
+        raw_exp = json.dumps(manifest()).replace('"height": 100', '"height": 1E+2', 1)
+        self.fails(self.sh('validate_manifest "$1"', raw_exp), "checkpoint height")
+        for bad_ts in ("2026-02-30T00:00:00Z", "2026-02-28T23:59:60Z", "2025-02-29T12:00:00Z"):
+            with self.subTest(ts=bad_ts):
+                bad = manifest()
+                bad["published_at"] = bad_ts
+                self.fails(self.sh('validate_manifest "$1"', json.dumps(bad)), "timestamps must be UTC")
+
 
 if __name__ == "__main__":
     unittest.main()

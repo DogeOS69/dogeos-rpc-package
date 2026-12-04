@@ -392,7 +392,7 @@ check_upstream() {
       upstream_name="Dogecoin"
       if [ -n "$UPSTREAM_HEIGHT" ]; then
         current="$("${COMPOSE[@]}" exec -T dogecoin-node /dogecoin/bin/dogecoin-cli \
-          -conf=/run/dogeos/dogecoin.conf -datadir=/data getblockcount 2>/dev/null || true)"
+          -conf=/run/dogeos/dogecoin.conf -datadir=/data getblockcount </dev/null 2>/dev/null || true)"
         case "$current" in ''|*[!0-9]*) current="" ;; esac
       fi
       ;;
@@ -469,7 +469,7 @@ esac
 has_existing_data() {
   local skip=""
   [ "$COMPONENT" != l2reth ] || skip="$1/genesis"
-  find "$1" -mindepth 1 -maxdepth 1 ! -path "${skip:-$1}" -print -quit | grep -q .
+  find -H "$1" -mindepth 1 -maxdepth 1 ! -path "${skip:-$1}" -print -quit | grep -q .
 }
 
 if [ -n "$TARGET_VOLUME" ]; then
@@ -586,7 +586,7 @@ if [ ! -f "$ARCHIVE_PATH" ]; then
   echo "Download cache:"
   echo "  $ARCHIVE_PATH"
   echo
-  toolbox_run --network bridge --mount "$CACHE_DIR" -- \
+  toolbox_run --network host --mount "$CACHE_DIR" -- \
     curl --fail --location --retry 5 --retry-delay 3 --continue-at - \
     --output "$PARTIAL_PATH" "$SNAPSHOT_URL"
   mv "$PARTIAL_PATH" "$ARCHIVE_PATH"
@@ -701,7 +701,7 @@ else
 
   BACKUP_DIR=""
   if [ -d "$TARGET_DIR" ]; then
-    if find "$TARGET_DIR" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+    if find -H "$TARGET_DIR" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
       BACKUP_DIR="$TARGET_DIR.backup-$(date -u +%Y%m%dT%H%M%SZ)-$$"
       [ ! -e "$BACKUP_DIR" ] || fail "backup destination already exists: $BACKUP_DIR"
       PENDING_TARGET="$TARGET_DIR"

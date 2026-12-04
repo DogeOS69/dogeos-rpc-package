@@ -17,6 +17,7 @@ case "$1" in
   pull) exit 1 ;;
   build) exit 0 ;;
   exec)
+    [ -z "${{TEST_HELPER_DEAD:-}}" ] || exit 1
     shift
     [ "$1" != -i ] || shift
     shift
@@ -110,6 +111,30 @@ class ToolboxTests(unittest.TestCase):
         result = self.sh('toolbox_start; jqx -nc 1; toolbox_run --mount /x -- echo direct')
         self.assertEqual(result.stdout.split(), ["1", "direct"], result.stderr)
         self.assertEqual(self.docker_calls(), [])
+
+    def test_proxy_env_forwarded_only_when_networked(self):
+        self.env["https_proxy"] = "http://user:secret@proxy.invalid:8080"
+        self.env["NO_PROXY"] = "127.0.0.1,localhost"
+        result = self.sh('toolbox_run --network host -- true; toolbox_run --network none -- true')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = [c for c in self.docker_calls() if c.startswith("run ")]
+        self.assertEqual(len(runs), 2, runs)
+        self.assertIn("-e https_proxy", runs[0])
+        self.assertIn("-e NO_PROXY", runs[0])
+        self.assertNotIn("secret", runs[0])
+        self.assertNotIn("-e https_proxy", runs[1])
+        self.assertNotIn("-e NO_PROXY", runs[1])
+
+    def test_mount_path_with_comma_rejected(self):
+        result = self.sh('toolbox_run --mount "/tmp/dir,readonly=false" -- true')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("commas", result.stderr)
+        self.assertEqual([c for c in self.docker_calls() if c.startswith("run ")], [])
+
+    def test_toolbox_check_fails_when_helper_exits(self):
+        result = self.sh('toolbox_start; TEST_HELPER_DEAD=1 toolbox_check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no longer running", result.stderr)
 
 
 if __name__ == "__main__":

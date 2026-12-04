@@ -85,7 +85,7 @@ vr_sample() {
   fi
   local lowest=$((heights[0] < heights[1] ? heights[0] : heights[1]))
   if [ -n "$block_number" ]; then
-    height="$block_number"
+    height=$((10#$block_number))
   else
     height=$((lowest - 20 > 0 ? lowest - 20 : 0))
   fi
@@ -128,11 +128,14 @@ vr_main() {
   done
   [ -n "$reference_url" ] ||
     check_fail "mainnet reference RPC is not published; supply --reference-url after release"
-  [[ "$max_lag" =~ ^[0-9]+$ ]] && [[ "$samples" =~ ^[0-9]+$ ]] && [ "$samples" -ge 1 ] &&
+  [[ "$max_lag" =~ ^[0-9]+$ ]] && [[ "$samples" =~ ^[0-9]+$ ]] && [ "$((10#$samples))" -ge 1 ] &&
     [[ "$interval" =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]] ||
     check_fail "max-lag/interval must be nonnegative and samples must be positive"
+  max_lag=$((10#$max_lag))
+  samples=$((10#$samples))
   [ -z "$block_number" ] || [[ "$block_number" =~ ^[0-9]+$ ]] ||
     check_fail "block-number must be a nonnegative decimal integer"
+  [ -z "$block_number" ] || block_number=$((10#$block_number))
   expected="$(jqx -r '.config.chainId | if type == "number" then . else error("missing") end' \
     <"$VR_ROOT/config/l2reth-genesis.json" 2>/dev/null)" ||
     check_fail "package genesis is missing or invalid; complete release configuration first"

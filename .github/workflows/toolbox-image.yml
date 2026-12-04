@@ -31,8 +31,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Version and identical Dockerfiles
         id: meta
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          version="${{ github.event.inputs.version }}"
+          version="${INPUT_VERSION:-}"
           [ -n "$version" ] || version="${GITHUB_REF_NAME#toolbox-v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
           cmp testnet/toolbox/Dockerfile mainnet/toolbox/Dockerfile
@@ -63,7 +65,10 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
       - name: Digest to pin
+        env:
+          TOOLBOX_VERSION: ${{ steps.meta.outputs.version }}
+          TOOLBOX_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          ref="ghcr.io/dogeos69/rpc-toolbox:${{ steps.meta.outputs.version }}@${{ steps.build.outputs.digest }}"
+          ref="ghcr.io/dogeos69/rpc-toolbox:${TOOLBOX_VERSION}@${TOOLBOX_DIGEST}"
           echo "Pin: $ref"
           echo "Pin in scripts/lib/toolbox.sh and docker-compose.yml: \`$ref\`" >> "$GITHUB_STEP_SUMMARY"

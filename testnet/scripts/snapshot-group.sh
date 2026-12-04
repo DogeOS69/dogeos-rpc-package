@@ -56,12 +56,15 @@ service_of() {
 # Shared jq definitions. Errors carry the operator-facing message.
 JQ_LIB='
 def req(c; m): if c then . else error(m) end;
-def isint: type == "number" and . == floor;
+def isint: type == "number" and (tojson | test("^-?[0-9]+$"));
 def hexhash: type == "string" and test("^[0-9a-f]{64}$");
 def ts:
   if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$") then
-    ((sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch error("timestamps must be UTC with Z suffix"))
-     + ((capture("(?<f>\\.[0-9]+)Z$") | "0" + .f | tonumber) // 0))
+    (sub("\\.[0-9]+Z$"; "Z")) as $whole
+    | ($whole | try fromdateiso8601 catch error("timestamps must be UTC with Z suffix")) as $epoch
+    | if ($epoch | todateiso8601) == $whole then
+        $epoch + ((capture("(?<f>\\.[0-9]+)Z$") | "0" + .f | tonumber) // 0)
+      else error("timestamps must be UTC with Z suffix") end
   else error("timestamps must be UTC with Z suffix") end;
 def groupid: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
 def https_url: type == "string" and test("^https://[^/?#@:][^/?#@]*([/?#]|$)");
@@ -529,7 +532,7 @@ doge() {
     return
   fi
   out="$(timeout 15 "${SG_COMPOSE[@]}" exec -T dogecoin-node /dogecoin/bin/dogecoin-cli \
-    -conf=/run/dogeos/dogecoin.conf -datadir=/data "$method" "$@" 2>/dev/null)" || return 1
+    -conf=/run/dogeos/dogecoin.conf -datadir=/data "$method" "$@" </dev/null 2>/dev/null)" || return 1
   out="$(printf '%s' "$out" | tr -d '\r')"
   # dogecoin-cli prints block hashes without JSON quotes.
   if [[ "$out" =~ ^[[:space:]]*[0-9a-fA-F]{64}[[:space:]]*$ ]] || ! jqx -e . >/dev/null 2>&1 <<<"$out"; then
@@ -594,6 +597,7 @@ wait_for() {
   local label="$1" action="$2" service="${3:-}" note
   echo "Waiting for $label"
   while :; do
+    toolbox_check
     PENDING=""
     if "$action"; then
       return 0
@@ -616,22 +620,28 @@ requirements() {
 
 # check_points <points-json> <height> <hash-function>
 check_points() {
-  local points="$1" height="$2" getter="$3" point h hash actual
-  while IFS=$'\t' read -r h hash; do
+  local points="$1" height="$2" getter="$3" points_fd h hash actual
+  exec {points_fd}< <(jqx -r '.[] | [.height, .hash] | @tsv' <<<"$points")
+  while IFS=$'\t' read -r -u "$points_fd" h hash; do
     [ -n "$h" ] || continue
     if [ "$height" -lt "$h" ]; then
+      exec {points_fd}<&-
       PENDING="upstream has not reached required height $h"
       return 1
     fi
     actual="$("$getter" "$h")" || actual=""
     if [ -z "$actual" ]; then
+      exec {points_fd}<&-
       PENDING="required checkpoint is not served yet"
       return 1
     fi
     actual="$(printf '%s' "${actual#0x}" | tr 'A-F' 'a-f')"
-    [ "$actual" = "$hash" ] ||
+    if [ "$actual" != "$hash" ]; then
+      exec {points_fd}<&-
       fail "checkpoint hash mismatch at height $h; downstream remains stopped"
-  done < <(jqx -r '.[] | [.height, .hash] | @tsv' <<<"$points")
+    fi
+  done
+  exec {points_fd}<&-
   return 0
 }
 
@@ -788,15 +798,20 @@ start() {
 # l2reth/genesis/ as the mountpoint for the package genesis file; that alone
 # is not chain data (p2p-identity.sh applies the same rule).
 has_data() {
+  local found
   if [ ! -d "$1" ]; then
-    [ -e "$1" ]
+    [ -e "$1" ] || [ -L "$1" ]
     return
   fi
+  [ -r "$1" ] && [ -x "$1" ] || permission_fail "$1"
   if [ "$(basename "$1")" = l2reth ]; then
-    find "$1" -mindepth 1 -maxdepth 1 ! -name genesis -print -quit | grep -q .
+    found="$(find -H "$1" -mindepth 1 -maxdepth 1 ! -name genesis -print -quit 2>/dev/null)" ||
+      permission_fail "$1"
   else
-    find "$1" -mindepth 1 -maxdepth 1 -print -quit | grep -q .
+    found="$(find -H "$1" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ||
+      permission_fail "$1"
   fi
+  [ -n "$found" ]
 }
 
 # component_restore <component> <entry-json> <force>: run the component worker

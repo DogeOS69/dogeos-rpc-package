@@ -173,6 +173,13 @@ vr_main "$@"
         else:
             self.assertEqual(default, "https://rpc.testnet.dogeos.com")
 
+    def test_leading_zero_block_number_parsed_as_decimal(self):
+        for raw, expected in (("010", "10"), ("08", "8"), ("09", "9")):
+            with self.subTest(block_number=raw):
+                result = self.sample(block_number=raw)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"block {expected} hash match", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

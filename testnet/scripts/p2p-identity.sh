@@ -135,7 +135,12 @@ random_key() {
 
 # has_chain_data <l2-data-dir>: whether it holds anything but the genesis mountpoint.
 has_chain_data() {
-  [ -d "$1" ] && find "$1" -mindepth 1 -maxdepth 1 ! -name genesis -print -quit | grep -q .
+  local found
+  [ -d "$1" ] || return 1
+  [ -r "$1" ] && [ -x "$1" ] || permission_fail "$1"
+  found="$(find -H "$1" -mindepth 1 -maxdepth 1 ! -name genesis -print -quit 2>/dev/null)" ||
+    permission_fail "$1"
+  [ -n "$found" ]
 }
 
 # initialize <key-path> <l2-data-dir> [import-file]: create or keep the key;
@@ -161,18 +166,26 @@ initialize() {
   if [ -n "$import_key" ]; then
     raw="$(read_key "$import_key" import)" || exit 1
     note="Imported identity"
-  elif [ -e "$legacy" ] || [ -L "$legacy" ]; then
-    raw="$(read_key "$legacy" import)" || exit 1
-    note="Copied existing Reth identity; original retained"
   else
-    ! has_chain_data "$data" ||
-      fail "existing L2 data has no discovery-secret; locate the original key and use init --import-key (no automatic rotation)"
-    raw="$(random_key)"
-    note="Generated new identity"
+    if [ -e "$data" ] || [ -L "$data" ]; then
+      [ -d "$data" ] || fail "L2 data path is not a directory: $data"
+      [ -r "$data" ] && [ -x "$data" ] || permission_fail "$data"
+    fi
+    if [ -e "$legacy" ] || [ -L "$legacy" ]; then
+      raw="$(read_key "$legacy" import)" || exit 1
+      note="Copied existing Reth identity; original retained"
+    else
+      ! has_chain_data "$data" ||
+        fail "existing L2 data has no discovery-secret; locate the original key and use init --import-key (no automatic rotation)"
+      raw="$(random_key)"
+      note="Generated new identity"
+    fi
   fi
   temporary="$(mktemp "$parent/.p2p-key-XXXXXX" 2>/dev/null)" || permission_fail "$parent"
-  chmod 600 "$temporary"
-  printf '%s' "$raw" >"$temporary"
+  if ! { chmod 600 "$temporary" && printf '%s' "$raw" >"$temporary"; }; then
+    rm -f "$temporary"
+    fail "cannot write the P2P key file in $parent"
+  fi
   sync "$temporary" 2>/dev/null || sync
   # Atomic no-clobber publication.
   if ! ln "$temporary" "$path" 2>/dev/null; then

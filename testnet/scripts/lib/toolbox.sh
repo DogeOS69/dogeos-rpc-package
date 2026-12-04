@@ -20,6 +20,7 @@
 # Releases pin the published image by digest (name:tag@sha256:...), like the
 # node images in docker-compose.yml; .github/workflows/toolbox-image.yml
 # publishes it. Keep the Compose service "toolbox" in step.
+# DOGEOS_TOOLBOX_IMAGE is a process-environment override, not an .env setting.
 TOOLBOX_IMAGE="${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0}"
 # This network directory; mounted read-only at the same path in every container.
 TOOLBOX_PACKAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
@@ -72,6 +73,35 @@ toolbox_user() {
   printf '%s:%s' "$(id -u)" "$(id -g)"
 }
 
+# toolbox_check_mount_path <path>: Docker --mount parses CSV options, so reject
+# paths containing commas or newlines instead of letting them alter mount flags.
+toolbox_check_mount_path() {
+  case "$1" in
+    *,*|*$'\n'*) fail "cannot bind-mount path containing commas or newlines: $1" ;;
+  esac
+}
+
+# toolbox_append_proxy_env <array-name>: forward set proxy variables by name
+# (so credentials in proxy URLs never appear in docker argv).
+toolbox_append_proxy_env() {
+  local -n _target="$1"
+  local var
+  for var in http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
+    if [ -n "${!var+x}" ]; then
+      _target+=(-e "$var")
+    fi
+  done
+}
+
+# toolbox_check: fail fast when the helper container started by toolbox_start
+# is no longer running (for example after a dockerd restart).
+toolbox_check() {
+  in_toolbox && return 0
+  [ -n "${DOGEOS_TOOLBOX_CONTAINER:-}" ] || return 0
+  docker exec "$DOGEOS_TOOLBOX_CONTAINER" true >/dev/null 2>&1 ||
+    fail "the toolbox helper container ($DOGEOS_TOOLBOX_CONTAINER) is no longer running"
+}
+
 # toolbox_start: start this script's helper container (no-op inside the image,
 # or when a parent script already started one). The container exits when the
 # script does: its main process reads a pipe that only this shell holds open.
@@ -80,11 +110,14 @@ toolbox_start() {
   in_toolbox && return 0
   [ -z "${DOGEOS_TOOLBOX_CONTAINER:-}" ] || return 0
   toolbox_image
-  local name="dogeos-toolbox-$$-$RANDOM" _
+  toolbox_check_mount_path "$TOOLBOX_PACKAGE"
+  toolbox_check_mount_path "$DOGEOS_TOOLBOX_TMP"
+  local name="dogeos-toolbox-$$-$RANDOM" _ proxy_args=()
+  toolbox_append_proxy_env proxy_args
   # The descriptor stays open, unused, for the life of the script.
   # shellcheck disable=SC2034
   exec {TOOLBOX_KEEPALIVE}> >(exec docker run --rm -i --name "$name" --network host \
-    --user "$(toolbox_user)" "${TOOLBOX_HARDENING[@]}" \
+    --user "$(toolbox_user)" "${TOOLBOX_HARDENING[@]}" "${proxy_args[@]}" \
     --mount "type=bind,source=$TOOLBOX_PACKAGE,target=$TOOLBOX_PACKAGE,readonly" \
     --mount "type=bind,source=$DOGEOS_TOOLBOX_TMP,target=$DOGEOS_TOOLBOX_TMP" \
     "$TOOLBOX_IMAGE" cat >/dev/null 2>&1)
@@ -150,6 +183,7 @@ toolbox_run() {
       --mount)
         spec="$2"; shift 2
         path="${spec%:ro}"
+        toolbox_check_mount_path "$path"
         if [ "$path" != "$spec" ]; then
           args+=(--mount "type=bind,source=$path,target=$path,readonly")
         else
@@ -166,8 +200,13 @@ toolbox_run() {
     return
   fi
   toolbox_image
+  toolbox_check_mount_path "$TOOLBOX_PACKAGE"
   if [ "$stdin" = true ]; then args+=(-i); fi
+  if [ "$network" != none ]; then
+    toolbox_append_proxy_env args
+  fi
   if [ -n "${DOGEOS_TOOLBOX_TMP:-}" ]; then
+    toolbox_check_mount_path "$DOGEOS_TOOLBOX_TMP"
     args+=(-e "TMPDIR=$DOGEOS_TOOLBOX_TMP"
       --mount "type=bind,source=$DOGEOS_TOOLBOX_TMP,target=$DOGEOS_TOOLBOX_TMP")
   fi

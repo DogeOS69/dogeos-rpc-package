@@ -185,7 +185,8 @@ services:
   # socat), so the host needs only Docker, Compose and Bash. Never started by
   # `docker compose up`; the scripts run it (scripts/lib/toolbox.sh). Keep the
   # image in step with TOOLBOX_IMAGE there. `docker compose build toolbox`
-  # builds it from toolbox/Dockerfile.
+  # builds it from toolbox/Dockerfile. Export DOGEOS_TOOLBOX_IMAGE in the
+  # process environment to override it (do not set it in .env).
   toolbox:
     image: ${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0}
     build: ./toolbox

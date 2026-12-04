@@ -196,6 +196,27 @@ class IdentityTests(unittest.TestCase):
         cfg["services"]["l2reth-node"]["environment"]["L2RETH_EXTRA_ARGS"] = "--log.stdout.format json"
         self.assert_ok(self.settings(cfg))
 
+    def test_unreadable_l2_data_dir_refuses_to_rotate_identity(self):
+        if os.geteuid() == 0:
+            self.skipTest("root is not subject to directory permissions")
+        self.write_key(self.data / "discovery-secret", ONE)
+        self.data.chmod(0o000)
+        self.addCleanup(self.data.chmod, 0o700)
+        result = self.initialize()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("permission denied: " + str(self.data), result.stderr)
+        self.assertFalse(self.key.exists())
+
+    def test_symlinked_l2_data_dir_with_chain_data_refuses_rotation(self):
+        real_data = self.root / "external-l2reth"
+        (real_data / "db").mkdir(parents=True)
+        (real_data / "db/mdbx.dat").write_text("data")
+        self.data.symlink_to(real_data)
+        result = self.initialize()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no automatic rotation", result.stderr)
+        self.assertFalse(self.key.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

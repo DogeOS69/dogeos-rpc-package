@@ -78,15 +78,23 @@ versions are identical on every host:
 
 - Containers run as your login user, with all Linux capabilities dropped and
   `no-new-privileges`. Only `add-l2reth-peer.sh` runs as root, to reach the
-  L2Reth IPC socket in its Docker volume.
+  L2Reth IPC socket in its Docker volume. Because `CAP_DAC_OVERRIDE` is
+  dropped, running a script under `sudo` (UID 0 in the container) cannot write
+  to cache directories or existing `.partial` files owned by another user;
+  keep the same user across runs or align directory ownership. Under rootless
+  Docker, files written through bind mounts are owned by the mapped subuid on
+  the host.
 - No container gets the Docker socket; the scripts run Docker and Compose on
   the host.
 - Each step mounts only the paths it needs, at the same paths; archive and
-  data validators run read-only and without network. Metadata downloads and
-  RPC checks use host networking.
+  data validators run read-only and without network. Downloads and RPC checks
+  use host networking and forward `HTTP(S)_PROXY`/`NO_PROXY` when set.
 - The image is pulled on first use. Releases pin it by digest; a tag that is
   not published yet is built locally from `toolbox/Dockerfile` instead. Hosts
   without registry access can transfer it with `docker save` and `docker load`.
+  To override the image, export `DOGEOS_TOOLBOX_IMAGE` in the process
+  environment (do not set it in `.env`, which scripts do not read before
+  starting the helper).
 
 Diagnostic commands in these guides use curl and jq. On a host without them,
 run them from the image, for example

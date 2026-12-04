@@ -225,7 +225,7 @@ l1_validate_extracted() {
       check="$(sqlite3 -readonly "$(sqlite_uri "$path")" "PRAGMA quick_check" 2>/dev/null)" || check=""
       [ "$check" = ok ] || fail "SQLite quick_check failed: $path"
     fi
-  done < <(find "$root" -mindepth 1 -print0)
+  done < <(find -H "$root" -mindepth 1 -print0)
   if [ "$historical" != none ] && [ "$historical" != required ] && [ -f "$root/$L1_HISTORY" ]; then
     digest="$(sha256sum "$root/$L1_HISTORY")"
     [ "${digest%% *}" = "$historical" ] || fail "historical artifact does not match package bootstrap"
