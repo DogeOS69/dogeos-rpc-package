@@ -51,26 +51,54 @@ its limit is restarted.
 ## Before You Start
 
 Use a Linux host with Docker Engine running and Docker Compose **2.24+**.
-The host scripts need Bash, Python **3.9+ with SQLite**, curl, GNU tar/coreutils,
-jq and `findmnt` (util-linux). Install these with your host's package manager
-before proceeding.
-Your login user must be able to run Docker commands. Check:
+Beyond Docker, the scripts need only Bash **4.4+** and the base utilities every
+mainstream distribution installs (GNU coreutils, util-linux, findutils, grep,
+sed, awk). Python, jq, curl, sqlite3, GNU tar, ssh-keygen and socat are **not**
+needed on the host: the scripts run them from a pinned helper image (see
+[Helper Tools Image](#helper-tools-image)). Your login user must be able to run
+Docker commands. From this directory (`testnet/`), check the host; this also
+pulls the helper image:
 
 ```bash
-docker compose version
-docker info --format '{{.DockerRootDir}}'
-python3 -c 'import sys, sqlite3; assert sys.version_info >= (3, 9); print(sys.version, "SQLite", sqlite3.sqlite_version)'
-bash --version
-curl --version
-tar --version
-stat --version
-jq --version
-findmnt --version
+./scripts/doctor.sh
 ```
 
-`tar` and `stat` should report GNU versions. Run the deployment commands below
-in Bash. Allow outbound access to image registries, Dogecoin/L2 peers, Ethereum
-RPC and DA sources; snapshot/bootstrap downloads also require HTTPS access.
+Run the deployment commands below in Bash. Allow outbound access to image
+registries (Docker Hub for the node images, ghcr.io for the helper image), Dogecoin/L2 peers,
+Ethereum RPC and DA sources; snapshot/bootstrap downloads also require HTTPS
+access. macOS works for development only.
+
+### Helper Tools Image
+
+The scripts run their helper tools from the `ghcr.io/dogeos69/rpc-toolbox` image, built
+from [toolbox/Dockerfile](toolbox/Dockerfile) and named in
+`scripts/lib/toolbox.sh` (the Compose service `toolbox`, profile `tools`, names
+the same image). Tools are delivered the same way as the node images, so their
+versions are identical on every host:
+
+- Containers run as your login user, with all Linux capabilities dropped and
+  `no-new-privileges`. Only `add-l2reth-peer.sh` runs as root, to reach the
+  L2Reth IPC socket in its Docker volume. Because `CAP_DAC_OVERRIDE` is
+  dropped, running a script under `sudo` (UID 0 in the container) cannot write
+  to cache directories or existing `.partial` files owned by another user;
+  keep the same user across runs or align directory ownership. Under rootless
+  Docker, files written through bind mounts are owned by the mapped subuid on
+  the host.
+- No container gets the Docker socket; the scripts run Docker and Compose on
+  the host.
+- Each step mounts only the paths it needs, at the same paths; archive and
+  data validators run read-only and without network. Downloads and RPC checks
+  use host networking and forward `HTTP(S)_PROXY`/`NO_PROXY` when set.
+- The image is pulled on first use. Releases pin it by digest; a tag that is
+  not published yet is built locally from `toolbox/Dockerfile` instead. Hosts
+  without registry access can transfer it with `docker save` and `docker load`.
+  To override the image, export `DOGEOS_TOOLBOX_IMAGE` in the process
+  environment (do not set it in `.env`, which scripts do not read before
+  starting the helper).
+
+Diagnostic commands in these guides use curl and jq. On a host without them,
+run them from the image, for example
+`docker run --rm -i --network host ghcr.io/dogeos69/rpc-toolbox:0.1.0 jq .`.
 
 ## Quick Start
 
@@ -115,6 +143,7 @@ data and any old data kept as backups, plus room for chain growth. Check the
 actual mount and free space, substituting your chosen data path:
 
 ```bash
+mkdir -p /your/mounted/data/path
 findmnt -T /your/mounted/data/path
 df -h /your/mounted/data/path
 DOCKER_DATA_DIR=$(docker info --format '{{.DockerRootDir}}')
@@ -134,7 +163,7 @@ Before any snapshot restore or startup, generate a persistent key or migrate
 an existing node's key:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The key lives at `${DATA_ROOT}/l2reth-identity/discovery-secret`, outside
@@ -145,7 +174,9 @@ and migration instructions.
 
 To request allowlisting before the first sync, follow
 [Collect Information for Operations](docs/p2p-identity.md#collect-information-for-operations):
-use Geth's standard `devp2p key to-enode` command to read the public key, confirm
+use Geth's standard `devp2p key to-enode` command (run from Geth's official
+container image, so nothing extra is installed on the host) to read the public
+key, confirm
 fixed outbound IPs/CIDRs from your host and NAT configuration, and submit the
 public key/CIDRs to DogeOS operations. A single fixed IPv4 is submitted as `/32`.
 The guide includes the exact commands and an alternative using the running
@@ -178,7 +209,7 @@ Syncing from genesis takes hours and needs a 64 GB host; see
 **With snapshots:** first list the available groups:
 
 ```bash
-python3 scripts/snapshot-group.py list
+./scripts/snapshot-group.sh list
 ```
 
 Each group shows its components (or `absent`), capture times, checkpoint
@@ -192,7 +223,7 @@ be compared across services.
 Replace `GROUP_ID` with the selected ID:
 
 ```bash
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
 ```
 
 A group may omit any component; the omitted service uses eligible existing
@@ -210,7 +241,7 @@ Keep this foreground command running, preferably in a persistent terminal
 session such as tmux on a remote host:
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 The helper starts Dogecoin and waits for initial sync, then starts L1 Interface
@@ -231,6 +262,11 @@ upstream service catches up; this may take hours or longer. L1/L2 being stopped
 while their upstream catches up is expected. If the same error persists with
 no progress, follow [Check Synchronization Progress](docs/operations.md#check-synchronization-progress)
 for Dogecoin height/IBD queries, L1 indexing/replay indicators and failure clues.
+
+L1 Interface's RPC (`eth_blockNumber` on port `8547`) reports its synthetic
+chain height, not a Dogecoin height. It can rise at a steady rate while L1 is
+still behind, so do not read it as catch-up speed or compare it with L2
+heights; judge L1 progress by Dogecoin height and the L1 health endpoints.
 
 Ctrl-C interrupts the helper but leaves already-started containers running;
 downstream services are not automatically started. Run the same `start`
@@ -271,7 +307,7 @@ A growing L2 block height alone is not proof that the node is ready for users.
 Follow [Verify Your RPC Node](docs/verify-node.md) to check the chain ID, sync
 status, peers, head lag and a common block hash against a trusted DogeOS
 reference RPC **before routing traffic**. The default reference is
-`https://rpc.testnet.dogeos.com`; run `python3 scripts/verify-rpc.py` for three
+`https://rpc.testnet.dogeos.com`; run `./scripts/verify-rpc.sh` for three
 checks over at least one minute. Keep monitoring head lag afterwards.
 
 ## Everyday Operations
@@ -285,7 +321,7 @@ docker compose logs --tail=100 l2reth-node
 # Stop the stack, keeping its data
 docker compose stop l2reth-node l1-interface dogecoin-node
 # Start again with dependency checks
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 After editing `.env`, use `start` during a maintenance window to apply changes;
@@ -334,6 +370,7 @@ pinned there.
 | `docker-compose.yml` | Services, images, ports, data layout, and the one-time download of the pre-v0.3.0 testnet history for L1 Interface |
 | `env.example` | Template for your `.env` |
 | `config/` | Chain and service configuration, maintained by the package: `dogecoin.conf`, `l2reth-genesis.json`, `protocol_context.json`, `l2reth.env` (peers, P2P network ID, L1 endpoint, blob archive), `l1-interface.env` |
-| `scripts/` | Service entrypoints (including the L2Reth flags for this version), `snapshot-group.py` (group selection, restore and ordered startup), `restore-snapshot.sh`, `reset-chain-data.sh`, `add-l2reth-peer.sh`, `check.sh` |
+| `scripts/` | Service entrypoints (including the L2Reth flags for this version), `snapshot-group.sh` (group selection, restore and ordered startup), `restore-snapshot.sh`, `reset-chain-data.sh`, `add-l2reth-peer.sh`, `doctor.sh` (host check), `check.sh` |
+| `toolbox/` | Dockerfile of the [helper tools image](#helper-tools-image) the scripts run |
 | `docs/` | Operations, snapshots and recovery, snapshot publishing, history |
 | `CHANGELOG.md` | What changed and what operators must do |

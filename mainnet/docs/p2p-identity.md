@@ -1,7 +1,10 @@
 # Persistent L2 P2P Identity and Allowlisting
 
 Run commands from this network directory using the same `.env` as deployment.
-The key helper needs Python 3.9+ and Docker Compose.
+The key helper needs Bash, Docker Compose and `flock`; jq runs from the
+[helper tools image](../README.md#helper-tools-image). The offline public-key
+lookup below runs Geth's `devp2p` from its official container image, so no Geth
+tools need to be installed on the host.
 Initialization and checks resolve Compose configuration without a running node.
 Mainnet commands require the release configuration, which is not yet shipped.
 
@@ -16,7 +19,7 @@ After setting `DATA_ROOT`, initialize the identity **before restoring any
 snapshot, resetting chain data or starting services**:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The default private-key file is `${DATA_ROOT}/l2reth-identity/discovery-secret`.
@@ -30,7 +33,7 @@ writable by the user running `init`. Keep the key mode `0600` (or `0400`).
 status without printing the key. To import your own key from a private file instead:
 
 ```bash
-python3 scripts/p2p-identity.py init --import-key /your/private/existing-key
+./scripts/p2p-identity.sh init --import-key /your/private/existing-key
 ```
 
 Import accepts a 32-byte hex private key, optionally prefixed with `0x` or
@@ -56,14 +59,14 @@ if [ -e "$NEW_P2P_KEY" ] || [ -L "$NEW_P2P_KEY" ]; then
 else
   devp2p key generate "$NEW_P2P_KEY"
 fi
-python3 scripts/p2p-identity.py init --import-key "$NEW_P2P_KEY"
+./scripts/p2p-identity.sh init --import-key "$NEW_P2P_KEY"
 ```
 
 Create the private parent directory first. `devp2p key generate` can overwrite
 an existing file, so retain the guard above. The package helper copies the key
 to the configured persistent path and refuses to replace a different identity.
 Alternatively, set `L2RETH_P2P_KEY_FILE` to an existing canonical private file
-and run `python3 scripts/p2p-identity.py check` to validate the mount and key.
+and run `./scripts/p2p-identity.sh check` to validate the mount and key.
 For an existing node, preserve its original key using the migration below.
 
 ## Existing Node Migration
@@ -76,7 +79,7 @@ causes an error; locate and explicitly import the original key. If your old
 setup passed a P2P key via `L2RETH_EXTRA_ARGS`, remove that override and import
 its key before continuing. The script will not silently rotate an identity.
 
-`init` creates the key directory under `DATA_ROOT`, and `snapshot-group.py`
+`init` creates the key directory under `DATA_ROOT`, and `snapshot-group.sh`
 later reads the key and writes its lock and journal there. If Docker created
 `DATA_ROOT`, it belongs to root: run both with `sudo`, and use the same user
 each time.
@@ -86,8 +89,8 @@ window to recreate containers with the new mount. Then verify the public key
 from native node information against your existing allowlist record:
 
 ```bash
-python3 scripts/p2p-identity.py check
-python3 scripts/snapshot-group.py start
+./scripts/p2p-identity.sh check
+./scripts/snapshot-group.sh start
 ```
 
 Keep `DATA_ROOT` and `L2RETH_P2P_KEY_FILE` stable. Moving to another disk or host
@@ -98,22 +101,33 @@ with the same private key at the same time.
 
 ### 1. View the Public Key Before Startup
 
-Use Geth's standard `devp2p` utility from its official developer-tools bundle
-(the `key` commands are verified against Geth v1.16.5). These commands read the
-key file without starting a node or contacting peers. Geth and Reth use the same
-secp256k1 raw-hex key format. After initialization/migration, resolve the file
-actually mounted by Compose, including any custom `L2RETH_P2P_KEY_FILE`:
+Use Geth's standard `devp2p` utility (the `key` commands are verified against
+Geth v1.16.5). These commands read the key file without starting a node or
+contacting peers. Geth and Reth use the same secp256k1 raw-hex key format.
+Nothing beyond Docker needs to be installed on the host: jq runs from the helper
+tools image and `devp2p` from Geth's official `alltools` image, pinned by
+digest, with no network and the key mounted read-only. After
+initialization/migration, resolve the file actually mounted by Compose,
+including any custom `L2RETH_P2P_KEY_FILE`, then read its public key:
 
 ```bash
-python3 scripts/p2p-identity.py check
-P2P_KEY_FILE=$(docker compose config --format json | jq -er '
-  .services["l2reth-node"].volumes[] |
-  select(.target == "/run/dogeos/l2reth-p2p.key") | .source')
-devp2p key to-enode --ip 127.0.0.1 "$P2P_KEY_FILE"
+./scripts/p2p-identity.sh check
+P2P_KEY_FILE=$(docker compose config --format json |
+  docker run --rm -i --network none ghcr.io/dogeos69/rpc-toolbox:0.1.0 jq -er '
+    .services["l2reth-node"].volumes[] |
+    select(.target == "/run/dogeos/l2reth-p2p.key") | .source')
+docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL \
+  --mount "type=bind,source=$P2P_KEY_FILE,target=/run/dogeos/l2reth-p2p.key,readonly" \
+  ethereum/client-go:alltools-v1.16.5@sha256:5b13f3c3444f10b5ac975e64b4ea64945976623bf4dda41375bd51e56a46095c \
+  devp2p key to-enode --ip 127.0.0.1 /run/dogeos/l2reth-p2p.key
 ```
 
-Use the same `.env` for both commands; when using a custom file, pass
-`--env-file /path/to/.env` to both the helper and `docker compose`.
+Use the same `.env` for both the helper and Compose; when using a custom file,
+pass `--env-file /path/to/.env` to both `p2p-identity.sh` and `docker compose`.
+Run the block as the same user that ran `init` (for example in a `sudo -s`
+shell if `init` needed `sudo`), so the container can read the `0600` key.
+If Geth's developer tools are already installed on the host, the equivalent is
+`devp2p key to-enode --ip 127.0.0.1 "$P2P_KEY_FILE"`.
 The output is `enode://<128-hex-public-key>@127.0.0.1:30303`. Copy only the
 public key between `enode://` and `@` for the public-key allowlist. The loopback
 address is deliberately a placeholder for this offline query, **not** a public
@@ -121,8 +135,8 @@ endpoint to submit to operations. This neither displays nor changes the private
 key. Do not use `devp2p key to-id`: it returns a hash rather than the full public
 key. See the [upstream key commands](https://github.com/ethereum/go-ethereum/blob/v1.16.5/cmd/devp2p/keycmd.go).
 
-If you do not install `devp2p`, the running node's log or local IPC API provides
-the same public key as described in [Verify Identity After Startup](#verify-identity-after-startup).
+If the Geth image cannot be pulled, the running node's log or local IPC API
+provides the same public key as described in [Verify Identity After Startup](#verify-identity-after-startup).
 This fallback becomes available after the staged startup reaches L2Reth.
 
 ### 2. Confirm the Outbound IPs and CIDRs
@@ -169,7 +183,7 @@ before serving traffic. No command here sends an allowlist request to operations
 
 ## Verify Identity After Startup
 
-Use `python3 scripts/snapshot-group.py start` for normal ordered startup.
+Use `./scripts/snapshot-group.sh start` for normal ordered startup.
 L2Reth can initialize its network identity before it has connected to a peer. Upstream synchronization must finish before
 this staged workflow launches L2Reth. Use the offline method above if you need
 the public key earlier; do not bypass dependency checks. Wait for the P2P
@@ -185,19 +199,22 @@ From `enode://<public-key>@<address>:<port>`, copy the 128 hex characters betwee
 it is not an Ethereum account address. Never send the private-key file.
 
 If the startup log has rotated out, use the node's local `admin_nodeInfo` JSON-RPC
-method over IPC. On the Linux Docker host, an operator with Docker and root
-access can use standard `socat` and `jq` tools (install them if needed):
+method over IPC. L2Reth keeps its IPC socket in a Docker volume mounted at
+`/run/reth`; reach it from the helper tools image (socat and jq), as the
+peer-management helper does. No host tools or root login are needed:
 
 ```bash
-NODE_CONTAINER=$(docker compose ps -q l2reth-node)
-NODE_PID=$(docker inspect --format '{{.State.Pid}}' "$NODE_CONTAINER")
+IPC_VOLUME=$(docker inspect --format \
+  '{{range .Mounts}}{{if eq .Destination "/run/reth"}}{{.Name}}{{end}}{{end}}' \
+  "$(docker compose ps -q l2reth-node)")
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"admin_nodeInfo","params":[]}' |
-  sudo socat -T 5 - "UNIX-CONNECT:/proc/${NODE_PID}/root/tmp/reth.ipc" |
-  jq -r '.result.enode'
+  docker run --rm -i --user 0:0 --network none -v "$IPC_VOLUME:/run/reth" \
+    ghcr.io/dogeos69/rpc-toolbox:0.1.0 \
+    sh -c 'socat -t 5 - UNIX-CONNECT:/run/reth/reth.ipc | jq -r .result.enode'
 ```
 
-This accesses the container's existing IPC socket, as the peer-management helper
-does. Adjust the socket path only if you deliberately changed Reth's IPC setting.
+If `IPC_VOLUME` is empty, the container predates the IPC volume; recreate it
+with `docker compose up -d l2reth-node`.
 Do not enable `admin` on the public HTTP/WebSocket API for this query.
 Use the public-key portion of `result.enode`: in this pinned Reth version,
 [`result.id` is a hash](https://github.com/DogeOS69/reth/blob/972366a0bfc11cf6a0d5dc79d5e779cd81e32232/crates/rpc/rpc/src/admin.rs),

@@ -45,26 +45,54 @@ complete**. It is not a runnable mainnet installation today.
 ### Prerequisites
 
 Use a Linux host with Docker Engine running and Docker Compose **2.24+**.
-The host scripts need Bash, Python **3.9+ with SQLite**, curl, GNU tar/coreutils,
-jq and `findmnt` (util-linux). Install these with your host's package manager
-before proceeding.
-Your login user must be able to run Docker commands. Check:
+Beyond Docker, the scripts need only Bash **4.4+** and the base utilities every
+mainstream distribution installs (GNU coreutils, util-linux, findutils, grep,
+sed, awk). Python, jq, curl, sqlite3, GNU tar, ssh-keygen and socat are **not**
+needed on the host: the scripts run them from a pinned helper image (see
+[Helper Tools Image](#helper-tools-image)). Your login user must be able to run
+Docker commands. From this directory (`mainnet/`), check the host; this also
+pulls the helper image:
 
 ```bash
-docker compose version
-docker info --format '{{.DockerRootDir}}'
-python3 -c 'import sys, sqlite3; assert sys.version_info >= (3, 9); print(sys.version, "SQLite", sqlite3.sqlite_version)'
-bash --version
-curl --version
-tar --version
-stat --version
-jq --version
-findmnt --version
+./scripts/doctor.sh
 ```
 
-`tar` and `stat` should report GNU versions. Run the deployment commands below
-in Bash. Allow outbound access to image registries, Dogecoin/L2 peers, Ethereum
-RPC and DA sources; snapshot/bootstrap downloads also require HTTPS access.
+Run the deployment commands below in Bash. Allow outbound access to image
+registries (Docker Hub for the node images, ghcr.io for the helper image), Dogecoin/L2 peers,
+Ethereum RPC and DA sources; snapshot/bootstrap downloads also require HTTPS
+access. macOS works for development only.
+
+#### Helper Tools Image
+
+The scripts run their helper tools from the `ghcr.io/dogeos69/rpc-toolbox` image, built
+from [toolbox/Dockerfile](toolbox/Dockerfile) and named in
+`scripts/lib/toolbox.sh` (the Compose service `toolbox`, profile `tools`, names
+the same image). Tools are delivered the same way as the node images, so their
+versions are identical on every host:
+
+- Containers run as your login user, with all Linux capabilities dropped and
+  `no-new-privileges`. Only `add-l2reth-peer.sh` runs as root, to reach the
+  L2Reth IPC socket in its Docker volume. Because `CAP_DAC_OVERRIDE` is
+  dropped, running a script under `sudo` (UID 0 in the container) cannot write
+  to cache directories or existing `.partial` files owned by another user;
+  keep the same user across runs or align directory ownership. Under rootless
+  Docker, files written through bind mounts are owned by the mapped subuid on
+  the host.
+- No container gets the Docker socket; the scripts run Docker and Compose on
+  the host.
+- Each step mounts only the paths it needs, at the same paths; archive and
+  data validators run read-only and without network. Downloads and RPC checks
+  use host networking and forward `HTTP(S)_PROXY`/`NO_PROXY` when set.
+- The image is pulled on first use. Releases pin it by digest; a tag that is
+  not published yet is built locally from `toolbox/Dockerfile` instead. Hosts
+  without registry access can transfer it with `docker save` and `docker load`.
+  To override the image, export `DOGEOS_TOOLBOX_IMAGE` in the process
+  environment (do not set it in `.env`, which scripts do not read before
+  starting the helper).
+
+Diagnostic commands in these guides use curl and jq. On a host without them,
+run them from the image, for example
+`docker run --rm -i --network host ghcr.io/dogeos69/rpc-toolbox:0.1.0 jq .`.
 
 ### Configure and Check Storage
 
@@ -88,6 +116,7 @@ there. Docker still needs space for images and logs in its own data directory.
 Check your chosen data mount and free space before restoring:
 
 ```bash
+mkdir -p /your/mounted/data/path
 findmnt -T /your/mounted/data/path
 df -h /your/mounted/data/path
 docker info --format '{{.DockerRootDir}}'
@@ -104,7 +133,7 @@ Before any snapshot restore or startup, generate a persistent key or migrate
 an existing node's key:
 
 ```bash
-python3 scripts/p2p-identity.py init
+./scripts/p2p-identity.sh init
 ```
 
 The key lives at `${DATA_ROOT}/l2reth-identity/discovery-secret`, outside
@@ -115,7 +144,9 @@ and migration instructions.
 
 To request allowlisting before the first sync, follow
 [Collect Information for Operations](docs/p2p-identity.md#collect-information-for-operations):
-use Geth's standard `devp2p key to-enode` command to read the public key, confirm
+use Geth's standard `devp2p key to-enode` command (run from Geth's official
+container image, so nothing extra is installed on the host) to read the public
+key, confirm
 fixed outbound IPs/CIDRs from your host and NAT configuration, and submit the
 public key/CIDRs to DogeOS operations. A single fixed IPv4 is submitted as `/32`.
 The guide includes the exact commands and an alternative using the running
@@ -127,9 +158,9 @@ a public inbound endpoint is optional and separate from outbound allowlisting.
 For a new node, prefer a compatible group containing all three components:
 
 ```bash
-python3 scripts/snapshot-group.py list
+./scripts/snapshot-group.sh list
 # Replace GROUP_ID with a group marked MATCH after reviewing components/sizes.
-python3 scripts/snapshot-group.py restore GROUP_ID --no-start
+./scripts/snapshot-group.sh restore GROUP_ID --no-start
 ```
 
 Groups can omit any component. The list checks metadata and, when `.env`
@@ -147,7 +178,7 @@ state. See [Snapshots and Recovery](docs/snapshots.md).
 ### Start, Observe and Verify
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Keep this foreground process alive, preferably using tmux. It stops L1/L2,
@@ -163,6 +194,11 @@ docker compose logs --tail=100 -f dogecoin-node l1-interface l2reth-node
 
 Use [Check Synchronization Progress](docs/operations.md#check-synchronization-progress)
 to inspect Dogecoin height/IBD and L1 indexing/replay progress.
+
+L1 Interface's RPC (`eth_blockNumber` on port `8547`) reports its synthetic
+chain height, not a Dogecoin height. It can rise at a steady rate while L1 is
+still behind, so do not read it as catch-up speed or compare it with L2
+heights; judge L1 progress by Dogecoin height and the L1 health endpoints.
 
 After Ctrl-C, already-started containers keep running; re-run `start` to resume.
 It stops downstream services again, so do not use it as a status command.
@@ -194,7 +230,7 @@ Dogecoin P2P is `22556`, RPC `22555`.
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 # Start again, preserving data and using dependency checks:
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 Follow the [changelog](CHANGELOG.md) for upgrades. Preserve `.env` and data.

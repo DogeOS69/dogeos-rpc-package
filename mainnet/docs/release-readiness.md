@@ -20,7 +20,7 @@ not instructions for operators to fill in arbitrary values.
 Before release, also:
 
 - Publish the mainnet reference RPC for operator acceptance checks and set
-  its default in `scripts/verify-rpc.py`; no address is configured yet.
+  its default in `scripts/verify-rpc.sh`; no address is configured yet.
 
 - Choose the mainnet images in `docker-compose.yml` and review the L2Reth flags
   in `scripts/l2reth_entrypoint.sh` and the L1 Interface healthcheck for those

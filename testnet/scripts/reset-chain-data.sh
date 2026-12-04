@@ -98,10 +98,10 @@ echo "Using env file: $ENV_FILE_ABS (NETWORK=$NETWORK, DATA_ROOT=$DATA_ROOT)"
 DATA_ROOT_ABS="$(check_data_path DATA_ROOT "$DATA_ROOT" "$REPO_ROOT_ABS")"
 
 [ ! -e "$DATA_ROOT_ABS/.snapshot-group-state.json" ] ||
-  fail "data is managed by a snapshot group; use snapshot-group.py restore GROUP_ID --force instead of resetting dependency metadata"
+  fail "data is managed by a snapshot group; use snapshot-group.sh restore GROUP_ID --force instead of resetting dependency metadata"
 
 # Preserve/migrate identity before any chain data can be moved or deleted.
-python3 "$NETWORK_DIR/scripts/p2p-identity.py" check --env-file "$ENV_FILE_ABS"
+bash "$NETWORK_DIR/scripts/p2p-identity.sh" check --env-file "$ENV_FILE_ABS"
 
 L1_DIR="$DATA_ROOT_ABS/l1-interface"
 L2_DIR="$DATA_ROOT_ABS/l2reth"
@@ -148,4 +148,4 @@ mkdir -p "$L1_DIR" "$L2_DIR"
 echo
 echo "Reset complete. Empty data directories were created; the services remain stopped."
 echo "Next, start in dependency order (or restore a group first):"
-printf '  python3 %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.py" "$ENV_FILE_ABS"
+printf '  %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.sh" "$ENV_FILE_ABS"

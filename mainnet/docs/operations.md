@@ -25,7 +25,7 @@ internal ports overlap.
 it with:
 
 ```bash
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 The staged helper stops downstream services first, then waits for upstream
@@ -53,7 +53,7 @@ your machine's available memory and RPC workload, especially tracing traffic.
 Leave memory for Dogecoin, L1 Interface, the operating system, and other
 services; smaller hosts need lower limits. This is a cap, not a reservation.
 Swap is disabled for the container, so exceeding the cap can cause an OOM kill.
-Apply changes with `python3 scripts/snapshot-group.py start` in a maintenance window.
+Apply changes with `./scripts/snapshot-group.sh start` in a maintenance window.
 
 ### Dogecoin RPC Credentials
 
@@ -69,7 +69,7 @@ window, stopping L2Reth while its upstream services restart:
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 docker compose create --force-recreate dogecoin-node l1-interface
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 `create` refreshes the stopped consumers without starting them; the helper
@@ -86,7 +86,7 @@ DOGEOS_ETHEREUM_RPC_URL=https://your-ethereum-execution-rpc
 ```
 
 The provider must support Ethereum mainnet (chain ID `1`) and execution
-methods including `eth_getBlockByHash`. Apply it with `python3 scripts/snapshot-group.py start`.
+methods including `eth_getBlockByHash`. Apply it with `./scripts/snapshot-group.sh start`.
 
 <details>
 <summary>Advanced: use an external Dogecoin RPC</summary>
@@ -107,7 +107,7 @@ Then stop L2Reth while L1 Interface switches, and stop the bundled node:
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 docker compose create --force-recreate l1-interface
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 The helper checks the external Dogecoin RPC and does not start the bundled node; its data is kept
@@ -116,7 +116,7 @@ for switching back. To return to it, remove the three settings and run:
 ```bash
 docker compose stop l2reth-node l1-interface dogecoin-node
 docker compose create --force-recreate l1-interface
-python3 scripts/snapshot-group.py start
+./scripts/snapshot-group.sh start
 ```
 
 </details>
@@ -152,7 +152,7 @@ To serve without them, set `L2RETH_HTTP_API` and `L2RETH_WS_API` to
 `eth,net,web3`. `L2RETH_EXTRA_ARGS` accepts other `rollup-node` flags, such as
 `--rpc.gascap` or `--rpc-cache.*`, separated by spaces. Do not repeat a flag
 already set by `scripts/l2reth_entrypoint.sh`; `rollup-node` exits on
-duplicates. Apply changes with `python3 scripts/snapshot-group.py start`.
+duplicates. Apply changes with `./scripts/snapshot-group.sh start`.
 
 ### Load Balancer Health
 
@@ -382,7 +382,7 @@ Shutdown keeps all chain data; it lives under `DATA_ROOT`.
   expected during startup. Follow the logs until `/health` returns HTTP 200.
 - **Ethereum RPC returns plan or unsupported-chain errors:** the provider must
   permit Ethereum mainnet and `eth_getBlockByHash`. Set `DOGEOS_ETHEREUM_RPC_URL` in
-  `.env` to a provider that does and run `python3 scripts/snapshot-group.py start`.
+  `.env` to a provider that does and run `./scripts/snapshot-group.sh start`.
 - **L2Reth stays at `Waiting for L1 interface`:** the entrypoint waits for an
   `eth_chainId` HTTP success and HTTP 200 from `/api/v1/health/ready` in the
   same retry cycle. Connection failures, timeouts, and other readiness status
@@ -394,7 +394,7 @@ Shutdown keeps all chain data; it lives under `DATA_ROOT`.
   body stays visible):
 
   ```bash
-  curl -sS http://localhost:9090/api/v1/health/ready | python3 -m json.tool
+  curl -sS http://localhost:9090/api/v1/health/ready | jq .
   ```
 
   Look at `critical_components`. In `replay_read_model`, an
@@ -423,7 +423,7 @@ Shutdown keeps all chain data; it lives under `DATA_ROOT`.
   port is reachable over TCP and UDP, and `L2RETH_NETWORK_ID` matches the
   peers.
 - **An env edit has no effect:** `docker compose restart` keeps the old
-  environment; apply changes with `python3 scripts/snapshot-group.py start`
+  environment; apply changes with `./scripts/snapshot-group.sh start`
   in a maintenance window. For changed secret contents, follow
   [Dogecoin RPC Credentials](#dogecoin-rpc-credentials).
 - **Snapshot checksum fails:** the script exits without extracting the newly

@@ -3,11 +3,10 @@ set -euo pipefail
 
 # Component restore from the schema-1 component index (<network>/index.json),
 # or from an explicit archive. Snapshot groups have their own schema-2 catalog
-# (<network>/group-index.json), read by snapshot-group.py, so both formats are
+# (<network>/group-index.json), read by snapshot-group.sh, so both formats are
 # published side by side. See docs/snapshot-publishing.md in this directory.
 NETWORK=testnet
 DEFAULT_INDEX_BASE="https://dogeos-rpc-snapshots.s3.us-west-2.amazonaws.com"
-EXTRACT_IMAGE="alpine:3.20"
 SIGNER_IDENTITY="dogeos-snapshots"
 SIGNATURE_NAMESPACE="dogeos-snapshot-index"
 
@@ -27,8 +26,8 @@ Examples:
 
 Legacy component restore from the schema-1 component index. Snapshot groups,
 which add dependency checkpoints, are restored with:
-  python3 scripts/snapshot-group.py list
-  python3 scripts/snapshot-group.py restore GROUP_ID
+  ./scripts/snapshot-group.sh list
+  ./scripts/snapshot-group.sh restore GROUP_ID
 The newest component snapshot in the index that is compatible with
 docker-compose.yml is used.
 
@@ -59,8 +58,9 @@ Environment overrides:
   L2RETH_SNAPSHOT_URL, L2RETH_SNAPSHOT_SHA256, L2RETH_SNAPSHOT_CACHE_DIR
                           Earlier l2reth overrides; still honored.
 
-Requirements: bash, curl, docker, sha256sum, GNU tar, and jq (run from the
-ghcr.io/jqlang/jq image when jq is not installed), and Python 3.
+Requirements: bash 4.4+, docker with Compose v2 and GNU coreutils. curl, jq,
+GNU tar, sqlite3 and ssh-keygen run from the toolbox image
+(scripts/lib/toolbox.sh); nothing else needs to be installed on the host.
 
 Archives contain chain data only. Genesis, configuration, credentials, and
 peer settings always come from this package.
@@ -158,11 +158,9 @@ if [ -n "$SNAPSHOT_URL" ] || [ -n "$SNAPSHOT_SHA256" ]; then
 fi
 INDEX_URL="${INDEX_URL:-$DEFAULT_INDEX_BASE/$NETWORK/index.json}"
 
-require_command curl
 require_command docker
 require_command sha256sum
-require_command tar
-require_command python3
+toolbox_start
 
 COMPOSE=(docker compose -f "$NETWORK_DIR/docker-compose.yml" --project-directory "$NETWORK_DIR" --env-file "$ENV_FILE_ABS")
 
@@ -176,7 +174,7 @@ DATA_ROOT="$(compose_json | config_data_root)"
 [ -n "${DATA_ROOT:-}" ] || fail "cannot determine DATA_ROOT from the Compose configuration"
 if [ "$LIST" = false ] && [ "${DOGEOS_GROUP_RESTORE:-}" != 1 ] &&
    [ -e "$DATA_ROOT/.snapshot-group-state.json" ]; then
-  fail "data is managed by a snapshot group; use snapshot-group.py restore to preserve dependency metadata"
+  fail "data is managed by a snapshot group; use snapshot-group.sh restore to preserve dependency metadata"
 fi
 echo "Using env file: $ENV_FILE_ABS (NETWORK=$NETWORK, DATA_ROOT=$DATA_ROOT)"
 
@@ -184,8 +182,7 @@ echo "Using env file: $ENV_FILE_ABS (NETWORK=$NETWORK, DATA_ROOT=$DATA_ROOT)"
 # downloading anything. The result specifies the network historical-file requirement.
 L1_HISTORICAL=none
 if [ "$COMPONENT" = l1-interface ]; then
-  require_command python3
-  L1_HISTORICAL="$(compose_json | python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" \
+  L1_HISTORICAL="$(compose_json | bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" \
     config --network "$NETWORK")" || fail "L1 Interface data layout does not match this package"
 fi
 
@@ -207,6 +204,7 @@ PENDING_TARGET=""
 CREATED_VOLUME=""
 cleanup() {
   rm -rf "$TMP_DIR"
+  toolbox_cleanup
   # Interrupted between moving the current data aside and activating the
   # restored data: put the current data back.
   if [ -n "$PENDING_BACKUP" ] && [ ! -e "$PENDING_TARGET" ] && [ -d "$PENDING_BACKUP" ]; then
@@ -233,16 +231,15 @@ fetch_index() {
     https://*) ;;
     *) fail "snapshot index URL must use HTTPS: $INDEX_URL" ;;
   esac
-  curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH" "$INDEX_URL" ||
+  tb curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH" "$INDEX_URL" ||
     fail "cannot download snapshot index: $INDEX_URL"
 
   # Signature checking turns on once the package ships a signer list.
   local signers="$NETWORK_DIR/snapshots/allowed_signers"
   if [ -f "$signers" ]; then
-    require_command ssh-keygen
-    curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH.sig" "$INDEX_URL.sig" ||
+    tb curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH.sig" "$INDEX_URL.sig" ||
       fail "cannot download snapshot index signature: $INDEX_URL.sig"
-    ssh-keygen -Y verify -f "$signers" -I "$SIGNER_IDENTITY" \
+    tb --stdin ssh-keygen -Y verify -f "$signers" -I "$SIGNER_IDENTITY" \
       -n "$SIGNATURE_NAMESPACE" -s "$INDEX_PATH.sig" <"$INDEX_PATH" >/dev/null ||
       fail "snapshot index signature verification failed: $INDEX_URL"
     echo "Snapshot index signature verified."
@@ -253,7 +250,7 @@ fetch_index() {
     fail "snapshot index is not valid JSON: $INDEX_URL"
   if [ "${header%%$'\t'*}" = 2 ]; then
     fail "$INDEX_URL is a schema-2 snapshot group catalog; restore groups with:
-  python3 scripts/snapshot-group.py restore GROUP_ID"
+  ./scripts/snapshot-group.sh restore GROUP_ID"
   fi
   [ "${header%%$'\t'*}" = 1 ] ||
     fail "unsupported snapshot index schema_version: ${header%%$'\t'*}"
@@ -325,14 +322,17 @@ HEIGHT=""
 UPSTREAM_HEIGHT=""
 
 if [ -n "$SNAPSHOT_URL" ]; then
-  echo "Using the snapshot given on the command line; skipping the index and"
-  echo "the image compatibility check."
   if [ "${DOGEOS_GROUP_RESTORE:-}" = 1 ]; then
+    # snapshot-group.sh already checked the group manifest and its images.
+    echo "Restoring the $COMPONENT archive pinned by the snapshot group (checked by snapshot-group.sh)."
     [ -n "${DOGEOS_GROUP_ENTRY:-}" ] || fail "group entry metadata is missing"
     printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -e --arg url "$SNAPSHOT_URL" --arg sha "$SNAPSHOT_SHA256" \
       '.archive.url == $url and .archive.sha256 == $sha' >/dev/null || fail "group entry does not match archive"
     SIZE_BYTES="$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -r '.archive.size_bytes')"
     UNCOMPRESSED_BYTES="$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -r '.archive.uncompressed_bytes')"
+  else
+    echo "Using the snapshot given on the command line; skipping the index and"
+    echo "the image compatibility check."
   fi
 else
   fetch_index
@@ -385,7 +385,7 @@ check_upstream() {
         l1_rpc="$(compose_json | jqx -r '.services["l1-interface"].ports // [] | map(select(.target == 8545)) | first
           | if . == null then "" else
               "\((if (.host_ip // "") == "" or .host_ip == "0.0.0.0" then "127.0.0.1" else .host_ip end)):\(.published)" end')"
-        current="$(curl -fsS --max-time 3 -H 'content-type: application/json' \
+        current="$(tb curl -fsS --max-time 3 -H 'content-type: application/json' \
           --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
           "http://$l1_rpc" 2>/dev/null | jqx -r '.result // empty' 2>/dev/null || true)"
         case "$current" in 0x*) current=$((current)) ;; *) current="" ;; esac
@@ -395,7 +395,7 @@ check_upstream() {
       upstream_name="Dogecoin"
       if [ -n "$UPSTREAM_HEIGHT" ]; then
         current="$("${COMPOSE[@]}" exec -T dogecoin-node /dogecoin/bin/dogecoin-cli \
-          -conf=/run/dogeos/dogecoin.conf -datadir=/data getblockcount 2>/dev/null || true)"
+          -conf=/run/dogeos/dogecoin.conf -datadir=/data getblockcount </dev/null 2>/dev/null || true)"
         case "$current" in ''|*[!0-9]*) current="" ;; esac
       fi
       ;;
@@ -472,7 +472,7 @@ esac
 has_existing_data() {
   local skip=""
   [ "$COMPONENT" != l2reth ] || skip="$1/genesis"
-  find "$1" -mindepth 1 -maxdepth 1 ! -path "${skip:-$1}" -print -quit | grep -q .
+  find -H "$1" -mindepth 1 -maxdepth 1 ! -path "${skip:-$1}" -print -quit | grep -q .
 }
 
 if [ -n "$TARGET_VOLUME" ]; then
@@ -486,7 +486,7 @@ elif [ -d "$TARGET_DIR" ] && has_existing_data "$TARGET_DIR" && [ "$FORCE" != tr
 fi
 
 if [ "$COMPONENT" = l2reth ]; then
-  python3 "$NETWORK_DIR/scripts/p2p-identity.py" check --env-file "$ENV_FILE_ABS"
+  bash "$NETWORK_DIR/scripts/p2p-identity.sh" check --env-file "$ENV_FILE_ABS"
 fi
 mkdir -p "$DATA_ROOT_ABS"
 [ -w "$DATA_ROOT_ABS" ] || fail "DATA_ROOT is not writable by the current user: $DATA_ROOT_ABS"
@@ -589,7 +589,8 @@ if [ ! -f "$ARCHIVE_PATH" ]; then
   echo "Download cache:"
   echo "  $ARCHIVE_PATH"
   echo
-  curl --fail --location --retry 5 --retry-delay 3 --continue-at - \
+  toolbox_run --network host --mount "$CACHE_DIR" -- \
+    curl --fail --location --retry 5 --retry-delay 3 --continue-at - \
     --output "$PARTIAL_PATH" "$SNAPSHOT_URL"
   mv "$PARTIAL_PATH" "$ARCHIVE_PATH"
 else
@@ -611,10 +612,10 @@ fi
 # state, and missing required data. L1 uses its stricter fixed-layout validator.
 echo "Validating archive layout (reads the whole archive)..."
 if [ "$COMPONENT" = l1-interface ]; then
-  python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" archive "$ARCHIVE_PATH" \
+  bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" archive "$ARCHIVE_PATH" \
     --network "$NETWORK" --historical "$L1_HISTORICAL" || fail "invalid L1 Interface snapshot layout"
 else
-  python3 "$NETWORK_DIR/scripts/validate-data-archive.py" "$ARCHIVE_PATH" \
+  bash "$NETWORK_DIR/scripts/validate-data-archive.sh" "$ARCHIVE_PATH" \
     --component "$COMPONENT" --network "$NETWORK" || fail "invalid data archive"
 fi
 
@@ -651,11 +652,14 @@ if [ -n "$TARGET_VOLUME" ]; then
     --label "com.docker.compose.volume=dogecoin_data" \
     "$TARGET_VOLUME" >/dev/null
   CREATED_VOLUME="$TARGET_VOLUME"
-  if ! docker run --rm --network none \
+  # As root with Docker's default capabilities, so tar keeps the archive's
+  # file ownership inside the new volume.
+  toolbox_image
+  if ! docker run --rm --network none --user 0:0 \
       --mount "type=volume,source=$TARGET_VOLUME,target=/data" \
       --mount "type=bind,source=$CACHE_DIR,target=/snapshot,readonly" \
       -e ARCHIVE_NAME="$ARCHIVE_NAME" -e REQUIRED_FILES="$REQUIRED_FILES" \
-      "$EXTRACT_IMAGE" sh -eu -c '
+      "$TOOLBOX_IMAGE" sh -eu -c '
         test -z "$(ls -A /data)" || { echo "volume is not empty" >&2; exit 1; }
         tar -xzf "/snapshot/$ARCHIVE_NAME" --strip-components=1 -C /data
         for f in $REQUIRED_FILES; do test -f "/data/$f"; done
@@ -672,7 +676,8 @@ else
 
   echo "Extracting snapshot to staging directory:"
   echo "  $STAGING_DIR"
-  tar --extract --gzip --file "$ARCHIVE_PATH" --directory "$STAGING_DIR" \
+  toolbox_run --mount "$CACHE_DIR:ro" --mount "$STAGING_DIR" -- \
+    tar --extract --gzip --file "$ARCHIVE_PATH" --directory "$STAGING_DIR" \
     --no-same-owner --strip-components="$STRIP_COMPONENTS"
   if [ "$STRIP_COMPONENTS" -eq 0 ]; then
     EXTRACTED="$STAGING_DIR/$ARCHIVE_ROOT"
@@ -690,7 +695,7 @@ else
     if [ "${DOGEOS_GROUP_RESTORE:-}" = 1 ]; then
       L1_REPLAY_ARGS=(--replay "$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -c '.replay')")
     fi
-    python3 "$NETWORK_DIR/scripts/validate-l1-snapshot.py" extracted "$EXTRACTED" \
+    bash "$NETWORK_DIR/scripts/validate-l1-snapshot.sh" extracted "$EXTRACTED" \
       --network "$NETWORK" --historical "$L1_HISTORICAL" ${L1_REPLAY_ARGS[@]+"${L1_REPLAY_ARGS[@]}"} ||
       fail "invalid L1 Interface snapshot data"
   fi
@@ -699,7 +704,7 @@ else
 
   BACKUP_DIR=""
   if [ -d "$TARGET_DIR" ]; then
-    if find "$TARGET_DIR" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+    if find -H "$TARGET_DIR" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
       BACKUP_DIR="$TARGET_DIR.backup-$(date -u +%Y%m%dT%H%M%SZ)-$$"
       [ ! -e "$BACKUP_DIR" ] || fail "backup destination already exists: $BACKUP_DIR"
       PENDING_TARGET="$TARGET_DIR"
@@ -739,7 +744,7 @@ if [ "$START_AFTER_RESTORE" = true ]; then
     # keep an existing container attached to the previous volume.
     "${COMPOSE[@]}" up -d --force-recreate dogecoin-node
   fi
-  python3 "$NETWORK_DIR/scripts/snapshot-group.py" start --env-file "$ENV_FILE_ABS"
+  bash "$NETWORK_DIR/scripts/snapshot-group.sh" start --env-file "$ENV_FILE_ABS"
   echo
   "${COMPOSE[@]}" ps
 else
@@ -753,7 +758,7 @@ else
     echo "Restore complete. Stopped services: $STOPPED_SERVICES"
     echo "Start the stack later with:"
   fi
-  printf '  python3 %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.py" "$ENV_FILE_ABS"
+  printf '  %q start --env-file %q\n' "$NETWORK_DIR/scripts/snapshot-group.sh" "$ENV_FILE_ABS"
 fi
 
 echo

@@ -51,7 +51,7 @@ step cannot be completed using a package-provided mainnet reference.
 Run in this network's directory:
 
 ```bash
-python3 scripts/verify-rpc.py --reference-url https://YOUR-MAINNET-REFERENCE
+./scripts/verify-rpc.sh --reference-url https://YOUR-MAINNET-REFERENCE
 ```
 
 The helper only reads RPC data. It checks both chain IDs against package genesis,

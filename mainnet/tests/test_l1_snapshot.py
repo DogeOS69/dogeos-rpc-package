@@ -2,7 +2,6 @@
 
 import copy
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -14,11 +13,41 @@ import tarfile
 import tempfile
 import unittest
 
-NETWORK_DIR = Path(__file__).resolve().parents[1]
+from shell import NETWORK_DIR, environment, gnu_path, run_script
+
 NETWORK = NETWORK_DIR.name
-spec = importlib.util.spec_from_file_location("validator", NETWORK_DIR / "scripts/validate-l1-snapshot.py")
-validator = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(validator)
+DATABASES = ("l1-interface.sqlite", "replay.sqlite", "replay.artifacts/eth_da_artifacts.sqlite")
+HISTORY = "l1-interface-historical-artifact.sqlite"
+FIXED_ENV = {
+    "DOGEOS_L1_INTERFACE_DATABASE_URL": "sqlite:///data/l1-interface.sqlite",
+    "DOGEOS_L1_INTERFACE_REPLAY_READ__SQLITE_PATH": "/data/replay.sqlite",
+}
+
+
+class ValidationError(AssertionError):
+    pass
+
+
+class Validator:
+    """Runs scripts/validate-l1-snapshot.sh; raises ValidationError(stderr) on failure."""
+    def __init__(self, env):
+        self.env = env
+
+    def run(self, *args, stdin=None):
+        result = run_script("validate-l1-snapshot.sh", *args, env=self.env, stdin=stdin)
+        if result.returncode:
+            raise ValidationError(result.stderr)
+        return result.stdout.strip()
+
+    def validate_config(self, config, network):
+        return self.run("config", "--network", network, stdin=json.dumps(config))
+
+    def validate_archive(self, archive, historical):
+        self.run("archive", archive, "--network", NETWORK, "--historical", historical)
+
+    def validate_extracted(self, directory, historical, replay=None):
+        extra = () if replay is None else ("--replay", json.dumps(replay))
+        self.run("extracted", directory, "--network", NETWORK, "--historical", historical, *extra)
 
 
 class SnapshotTests(unittest.TestCase):
@@ -26,8 +55,9 @@ class SnapshotTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix="l1-snapshot-test-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        self.validator = Validator(environment(bindir=gnu_path(self.root / "gnu")))
         self.source = self.root / "source/l1-interface"
-        for name in (*validator.DATABASES, validator.HISTORY):
+        for name in (*DATABASES, HISTORY):
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(path)
@@ -40,18 +70,18 @@ class SnapshotTests(unittest.TestCase):
             conn.commit()
             conn.close()
         (self.source / "replay.artifacts/eth_da_artifacts").mkdir()
-        self.history = hashlib.sha256((self.source / validator.HISTORY).read_bytes()).hexdigest()
+        self.history = hashlib.sha256((self.source / HISTORY).read_bytes()).hexdigest()
         self.data = self.root / "data"
         self.config = {"services": {
             "l2reth-node": {"image": "fixture", "volumes": [
                 {"type": "bind", "source": str(self.data / "l2reth"), "target": "/l2reth"}]},
             "l1-interface": {"image": "fixture", "environment": {
-                **validator.FIXED_ENV,
-                "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH": "/data/" + validator.HISTORY,
+                **FIXED_ENV,
+                "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH": "/data/" + HISTORY,
             }, "volumes": [{"type": "bind", "source": str(self.data / "l1-interface"), "target": "/data"}]},
             "l1-interface-init-fetch-sqlite": {"environment": {
                 "DOGEOS_L1_INTERFACE_REPLAY_READ__SQLITE_PATH": "/data/replay.sqlite",
-                "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH": "/data/" + validator.HISTORY,
+                "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH": "/data/" + HISTORY,
                 "ARTIFACT_URL": "https://example.invalid/history-" + self.history + ".sqlite",
             }, "volumes": [{"type": "bind", "source": str(self.data / "l1-interface"), "target": "/data"}]},
         }}
@@ -66,41 +96,41 @@ class SnapshotTests(unittest.TestCase):
         return path
 
     def test_valid_complete_snapshot(self):
-        validator.validate_archive(self.archive(), self.history)
-        validator.validate_extracted(self.source, self.history)
+        self.validator.validate_archive(self.archive(), self.history)
+        self.validator.validate_extracted(self.source, self.history)
 
     def test_mainnet_history_is_optional(self):
-        (self.source / validator.HISTORY).unlink()
-        validator.validate_archive(self.archive(), "none")
-        validator.validate_extracted(self.source, "none")
+        (self.source / HISTORY).unlink()
+        self.validator.validate_archive(self.archive(), "none")
+        self.validator.validate_extracted(self.source, "none")
 
     def test_missing_files_rejected(self):
-        for name in validator.DATABASES:
+        for name in DATABASES:
             with self.subTest(name=name):
                 path = self.source / name
                 original = path.read_bytes()
                 path.unlink()
-                with self.assertRaises(ValueError):
-                    validator.validate_archive(self.archive(), self.history)
+                with self.assertRaises(ValidationError):
+                    self.validator.validate_archive(self.archive(), self.history)
                 path.write_bytes(original)
 
     def test_pinned_history_may_be_omitted(self):
         # The bootstrap job downloads and verifies a checksum-pinned artifact.
-        (self.source / validator.HISTORY).unlink()
-        validator.validate_archive(self.archive(), self.history)
-        validator.validate_extracted(self.source, self.history)
+        (self.source / HISTORY).unlink()
+        self.validator.validate_archive(self.archive(), self.history)
+        self.validator.validate_extracted(self.source, self.history)
 
     def test_unpinned_history_is_required(self):
-        (self.source / validator.HISTORY).unlink()
-        with self.assertRaises(ValueError):
-            validator.validate_archive(self.archive(), "required")
-        with self.assertRaises(ValueError):
-            validator.validate_extracted(self.source, "required")
+        (self.source / HISTORY).unlink()
+        with self.assertRaises(ValidationError):
+            self.validator.validate_archive(self.archive(), "required")
+        with self.assertRaises(ValidationError):
+            self.validator.validate_extracted(self.source, "required")
 
     def test_missing_blob_directory_rejected(self):
         (self.source / "replay.artifacts/eth_da_artifacts").rmdir()
-        with self.assertRaises(ValueError):
-            validator.validate_archive(self.archive(), self.history)
+        with self.assertRaises(ValidationError):
+            self.validator.validate_archive(self.archive(), self.history)
 
     def test_invalid_archive_members(self):
         for name in ("l1-interface/replay.sqlite", "l1-interface/.env",
@@ -111,8 +141,8 @@ class SnapshotTests(unittest.TestCase):
             with self.subTest(name=name):
                 info = tarfile.TarInfo(name)
                 info.size = 1
-                with self.assertRaises(ValueError):
-                    validator.validate_archive(self.archive((info, b"x")), self.history)
+                with self.assertRaises(ValidationError):
+                    self.validator.validate_archive(self.archive((info, b"x")), self.history)
 
     def test_links_and_special_members_rejected(self):
         for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE):
@@ -120,65 +150,65 @@ class SnapshotTests(unittest.TestCase):
                 info = tarfile.TarInfo("l1-interface/replay.artifacts/link")
                 info.type = kind
                 info.linkname = "/outside"
-                with self.assertRaises(ValueError):
-                    validator.validate_archive(self.archive((info, None)), self.history)
+                with self.assertRaises(ValidationError):
+                    self.validator.validate_archive(self.archive((info, None)), self.history)
 
     def test_corrupt_sqlite_and_wrong_history_rejected(self):
-        with self.assertRaises(ValueError):
-            validator.validate_extracted(self.source, "0" * 64)
+        with self.assertRaises(ValidationError):
+            self.validator.validate_extracted(self.source, "0" * 64)
         (self.source / "replay.sqlite").write_bytes(b"not a SQLite database")
-        with self.assertRaises(ValueError):
-            validator.validate_extracted(self.source, self.history)
+        with self.assertRaises(ValidationError):
+            self.validator.validate_extracted(self.source, self.history)
 
     def test_group_replay_metadata_must_match_snapshot(self):
         replay = {"validated_up_to": 10, "discovered_up_to": 10, "state_hash": "c" * 64}
-        validator.validate_extracted(self.source, self.history, replay)
+        self.validator.validate_extracted(self.source, self.history, replay)
         for key, value in (("validated_up_to", 9), ("discovered_up_to", 11), ("state_hash", "d" * 64)):
-            with self.assertRaisesRegex(ValueError, "replay " + key + " does not match"):
-                validator.validate_extracted(self.source, self.history, {**replay, key: value})
+            with self.assertRaisesRegex(ValidationError, "replay " + key + " does not match"):
+                self.validator.validate_extracted(self.source, self.history, {**replay, key: value})
         # A component restore has no group metadata to compare.
-        validator.validate_extracted(self.source, self.history)
+        self.validator.validate_extracted(self.source, self.history)
 
     def test_replay_metadata_needs_a_replay_manifest(self):
         replay = {"validated_up_to": 10, "discovered_up_to": 10, "state_hash": "c" * 64}
         conn = sqlite3.connect(self.source / "replay.sqlite")
         conn.execute("DELETE FROM replay_manifest")
         conn.commit()
-        with self.assertRaisesRegex(ValueError, "no replay manifest row"):
-            validator.validate_extracted(self.source, self.history, replay)
+        with self.assertRaisesRegex(ValidationError, "no replay manifest row"):
+            self.validator.validate_extracted(self.source, self.history, replay)
         conn.execute("DROP TABLE replay_manifest")
         conn.commit()
         conn.close()
-        with self.assertRaisesRegex(ValueError, "cannot read the replay manifest"):
-            validator.validate_extracted(self.source, self.history, replay)
+        with self.assertRaisesRegex(ValidationError, "cannot read the replay manifest"):
+            self.validator.validate_extracted(self.source, self.history, replay)
 
     def test_fixed_config(self):
-        self.assertEqual(validator.validate_config(self.config, "testnet"), self.history)
+        self.assertEqual(self.validator.validate_config(self.config, "testnet"), self.history)
         mainnet = copy.deepcopy(self.config)
         del mainnet["services"]["l1-interface"]["environment"]["DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH"]
-        self.assertEqual(validator.validate_config(mainnet, "mainnet"), "none")
+        self.assertEqual(self.validator.validate_config(mainnet, "mainnet"), "none")
 
     def test_changed_paths_rejected(self):
-        for field in (*validator.FIXED_ENV, "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH"):
+        for field in (*FIXED_ENV, "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH"):
             with self.subTest(field=field):
                 config = copy.deepcopy(self.config)
                 config["services"]["l1-interface"]["environment"][field] = "/somewhere/else"
-                with self.assertRaises(ValueError):
-                    validator.validate_config(config, NETWORK)
+                with self.assertRaises(ValidationError):
+                    self.validator.validate_config(config, NETWORK)
         for target in ("/data", "/data/replay.sqlite"):
             config = copy.deepcopy(self.config)
             config["services"]["l1-interface"]["volumes"].append(
                 {"type": "bind", "source": "/other", "target": target})
-            with self.assertRaises(ValueError):
-                validator.validate_config(config, NETWORK)
+            with self.assertRaises(ValidationError):
+                self.validator.validate_config(config, NETWORK)
         config = copy.deepcopy(self.config)
         config["services"]["l1-interface"]["volumes"][0]["source"] = "/other"
-        with self.assertRaises(ValueError):
-            validator.validate_config(config, NETWORK)
+        with self.assertRaises(ValidationError):
+            self.validator.validate_config(config, NETWORK)
 
     def test_entrypoint_rejects_legacy_path_overrides_before_writing(self):
         script = NETWORK_DIR / "scripts/l1-interface_entrypoint.sh"
-        for field in (*validator.FIXED_ENV, "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH"):
+        for field in (*FIXED_ENV, "DOGEOS_L1_INTERFACE_EVENT_PLANE_ARTIFACT_PATH"):
             with self.subTest(field=field):
                 env = dict(os.environ, **self.config["services"]["l1-interface"]["environment"])
                 env[field] = "/invalid/custom/path"
@@ -251,14 +281,11 @@ class SnapshotTests(unittest.TestCase):
                           " sys.exit(int(os.environ['TEST_FAIL_STOP']))\n"
                           "else: sys.exit('unexpected docker call: '+repr(sys.argv))\n")
         docker.chmod(0o755)
-        for name in ("readlink", "stat", "df", "tar"):
-            gnu = shutil.which("g" + name)
-            if gnu:
-                (bindir / name).symlink_to(gnu)
+        gnu_path(bindir)
         stop_log = self.root / "stopped"
-        env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ["PATH"],
-                   TEST_CONFIG=str(config_file), TEST_STOP=str(stop_log),
-                   TEST_FAIL_STOP=str(int(fail_stop)), PYTHONDONTWRITEBYTECODE="1")
+        env = environment({"TEST_CONFIG": str(config_file), "TEST_STOP": str(stop_log),
+                           "TEST_FAIL_STOP": str(int(fail_stop)), "PYTHONDONTWRITEBYTECODE": "1"},
+                          bindir=bindir)
         for key in ("SNAPSHOT_INDEX_URL", "SNAPSHOT_CACHE_DIR"):
             env.pop(key, None)
         self.restore_env = env
@@ -316,13 +343,13 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(log.read_text().split(),
                          ["https://dogeos-rpc-snapshots.s3.us-west-2.amazonaws.com/" + NETWORK + "/index.json"])
         self.assertIn("(no snapshots published)", listed.stdout)
-        # A group catalog given to the component script points to snapshot-group.py.
+        # A group catalog given to the component script points to snapshot-group.sh.
         served.write_text(json.dumps({"schema_version": 2, "network": NETWORK,
                                       "published_at": "2026-10-23T02:00:00Z", "groups": []}))
         wrong = subprocess.run(["bash", script, "--index-url", "https://mirror.invalid/group-index.json", "--list"],
                                env=env, capture_output=True, text=True)
         self.assertNotEqual(wrong.returncode, 0)
-        self.assertIn("snapshot-group.py", wrong.stderr)
+        self.assertIn("snapshot-group.sh", wrong.stderr)
 
     def test_l2_restore_without_identity_stops_before_replacement(self):
         result, target, stop_log = self.restore(component="l2reth", missing_key=True)
@@ -354,6 +381,14 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue(stop_log.exists())
         self.assertEqual((target / "original").read_text(), "keep me")
         self.assertFalse(list(self.data.glob("l1-interface.backup-*")))
+
+    def test_symlinked_extracted_dir_is_traversed(self):
+        linked = self.root / "l1-symlink"
+        linked.symlink_to(self.source)
+        self.validator.validate_extracted(linked, self.history)
+        (self.source / "replay.sqlite-wal").write_bytes(b"wal")
+        with self.assertRaisesRegex(ValidationError, "uncheckpointed SQLite"):
+            self.validator.validate_extracted(linked, self.history)
 
 
 if __name__ == "__main__":

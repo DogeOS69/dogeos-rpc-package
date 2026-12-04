@@ -7,7 +7,7 @@ or migrate yours **before restoring/replacing L2 data**; see
 Restore validation rejects them; restore/reset preserves the separate identity.
 
 This is the contract for testnet snapshot groups and
-`scripts/snapshot-group.py`. Groups contain independently downloadable
+`scripts/snapshot-group.sh`. Groups contain independently downloadable
 Dogecoin, L1 Interface and L2Reth archives; a component may explicitly be
 missing. Service images remain pinned by Compose. A group never selects or
 changes images.
@@ -16,7 +16,7 @@ changes images.
 
 ```text
 s3://dogeos-rpc-snapshots/testnet/
-  group-index.json                    # mutable group catalog, schema 2 (snapshot-group.py)
+  group-index.json                    # mutable group catalog, schema 2 (snapshot-group.sh)
   group-index.json.sig                # when index signing is enabled
   index.json                          # mutable component index, schema 1 (restore-snapshot.sh)
   index.json.sig                      # when index signing is enabled
@@ -35,7 +35,7 @@ independent: publishing a group never rewrites `index.json`, and the same
 archives may be listed in both.
 
 A local package does not prove that a catalog has been published. Until
-`group-index.json` exists, `snapshot-group.py list` reports that it cannot
+`group-index.json` exists, `snapshot-group.sh list` reports that it cannot
 download the catalog. Publish it before directing operators to group restore;
 a catalog with an empty `groups` list is valid. New uploads need no package
 release unless the schema, archive rules or trusted signers change.
@@ -69,7 +69,7 @@ by SHA-256; the manifest pins each archive. Set `Content-Type: application/json`
 and `Cache-Control: no-cache` on the mutable catalog.
 
 The schema-1 component index (`index.json`) keeps its format and is read only
-by `restore-snapshot.sh`, which rejects a schema-2 catalog; `snapshot-group.py`
+by `restore-snapshot.sh`, which rejects a schema-2 catalog; `snapshot-group.sh`
 rejects a schema-1 index. Keep each schema in its own file: never add groups to
 `index.json` or component entries to `group-index.json`. Listing an archive in
 `index.json` as well is optional and only serves component restores, which
@@ -207,15 +207,15 @@ actual captured data; do not copy them from a previous group.
 3. Upload every planned archive under a new immutable name. Download and
    verify its SHA-256 and size once from S3.
 4. Build the immutable group manifest with all metadata. Validate locally:
-   `python3 scripts/snapshot-group.py validate group.json`.
+   `./scripts/snapshot-group.sh validate group.json`.
 5. Upload `groups/<group-id>.json`, then download it and compute the checksum
    used in the catalog. Do not expose an unfinished group as a partial group.
 6. Build and validate the new catalog with
-   `python3 scripts/snapshot-group.py validate-index group-index.json`. Update its
+   `./scripts/snapshot-group.sh validate-index group-index.json`. Update its
    timestamp. Publish the signature first when enabled, then the catalog last.
    Readers racing those two writes may fail signature verification and must
    retry; they never bypass verification.
-7. Run `python3 scripts/snapshot-group.py list` and verify the chosen group's
+7. Run `./scripts/snapshot-group.sh list` and verify the chosen group's
    restore on a disposable node before announcing availability.
 8. Retain groups as units (at least three recent groups is a reasonable
    default). Delete a manifest/archive only after **no retained group refers

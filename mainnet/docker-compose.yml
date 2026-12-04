@@ -104,6 +104,9 @@ services:
         target: /l2reth
         bind:
           create_host_path: true
+      # Reth's admin IPC socket, reached by scripts/add-l2reth-peer.sh through
+      # the toolbox image instead of the host.
+      - l2reth_ipc:/run/reth
     ports:
       - ${L2_HTTP_PORT:-8545}:8545
       - ${L2_WS_PORT:-8546}:8546
@@ -177,6 +180,21 @@ services:
       # Initial sync on a new node can take hours; failures before the first
       # success are not counted.
       start_period: 12h
+
+  # Helper tools for the scripts (jq, curl, sqlite3, GNU tar, ssh-keygen,
+  # socat), so the host needs only Docker, Compose and Bash. Never started by
+  # `docker compose up`; the scripts run it (scripts/lib/toolbox.sh). Keep the
+  # image in step with TOOLBOX_IMAGE there. `docker compose build toolbox`
+  # builds it from toolbox/Dockerfile. Export DOGEOS_TOOLBOX_IMAGE in the
+  # process environment to override it (do not set it in .env).
+  toolbox:
+    image: ${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0@sha256:922fb8a79337826795fa420bae02e3c8992975893d3e3243bbb8b1d364ef4a30}
+    build: ./toolbox
+    profiles: [tools]
+    network_mode: none
+
+volumes:
+  l2reth_ipc:
 
 secrets:
   dogecoin_rpc_user:
