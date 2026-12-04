@@ -2,7 +2,9 @@
 
 Run commands from this network directory using the same `.env` as deployment.
 The key helper needs Bash, Docker Compose and `flock`; jq runs from the
-[helper tools image](../README.md#helper-tools-image).
+[helper tools image](../README.md#helper-tools-image). The offline public-key
+lookup below runs Geth's `devp2p` from its official container image, so no Geth
+tools need to be installed on the host.
 Initialization and checks resolve Compose configuration without a running node.
 Mainnet commands require the release configuration, which is not yet shipped.
 
@@ -99,22 +101,33 @@ with the same private key at the same time.
 
 ### 1. View the Public Key Before Startup
 
-Use Geth's standard `devp2p` utility from its official developer-tools bundle
-(the `key` commands are verified against Geth v1.16.5). These commands read the
-key file without starting a node or contacting peers. Geth and Reth use the same
-secp256k1 raw-hex key format. After initialization/migration, resolve the file
-actually mounted by Compose, including any custom `L2RETH_P2P_KEY_FILE`:
+Use Geth's standard `devp2p` utility (the `key` commands are verified against
+Geth v1.16.5). These commands read the key file without starting a node or
+contacting peers. Geth and Reth use the same secp256k1 raw-hex key format.
+Nothing beyond Docker needs to be installed on the host: jq runs from the helper
+tools image and `devp2p` from Geth's official `alltools` image, pinned by
+digest, with no network and the key mounted read-only. After
+initialization/migration, resolve the file actually mounted by Compose,
+including any custom `L2RETH_P2P_KEY_FILE`, then read its public key:
 
 ```bash
 ./scripts/p2p-identity.sh check
-P2P_KEY_FILE=$(docker compose config --format json | jq -er '
-  .services["l2reth-node"].volumes[] |
-  select(.target == "/run/dogeos/l2reth-p2p.key") | .source')
-devp2p key to-enode --ip 127.0.0.1 "$P2P_KEY_FILE"
+P2P_KEY_FILE=$(docker compose config --format json |
+  docker run --rm -i --network none ghcr.io/dogeos69/rpc-toolbox:0.1.0 jq -er '
+    .services["l2reth-node"].volumes[] |
+    select(.target == "/run/dogeos/l2reth-p2p.key") | .source')
+docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL \
+  --mount "type=bind,source=$P2P_KEY_FILE,target=/run/dogeos/l2reth-p2p.key,readonly" \
+  ethereum/client-go:alltools-v1.16.5@sha256:5b13f3c3444f10b5ac975e64b4ea64945976623bf4dda41375bd51e56a46095c \
+  devp2p key to-enode --ip 127.0.0.1 /run/dogeos/l2reth-p2p.key
 ```
 
-Use the same `.env` for both commands; when using a custom file, pass
-`--env-file /path/to/.env` to both the helper and `docker compose`.
+Use the same `.env` for both the helper and Compose; when using a custom file,
+pass `--env-file /path/to/.env` to both `p2p-identity.sh` and `docker compose`.
+Run the block as the same user that ran `init` (for example in a `sudo -s`
+shell if `init` needed `sudo`), so the container can read the `0600` key.
+If Geth's developer tools are already installed on the host, the equivalent is
+`devp2p key to-enode --ip 127.0.0.1 "$P2P_KEY_FILE"`.
 The output is `enode://<128-hex-public-key>@127.0.0.1:30303`. Copy only the
 public key between `enode://` and `@` for the public-key allowlist. The loopback
 address is deliberately a placeholder for this offline query, **not** a public
@@ -122,8 +135,8 @@ endpoint to submit to operations. This neither displays nor changes the private
 key. Do not use `devp2p key to-id`: it returns a hash rather than the full public
 key. See the [upstream key commands](https://github.com/ethereum/go-ethereum/blob/v1.16.5/cmd/devp2p/keycmd.go).
 
-If you do not install `devp2p`, the running node's log or local IPC API provides
-the same public key as described in [Verify Identity After Startup](#verify-identity-after-startup).
+If the Geth image cannot be pulled, the running node's log or local IPC API
+provides the same public key as described in [Verify Identity After Startup](#verify-identity-after-startup).
 This fallback becomes available after the staged startup reaches L2Reth.
 
 ### 2. Confirm the Outbound IPs and CIDRs

@@ -116,6 +116,7 @@ there. Docker still needs space for images and logs in its own data directory.
 Check your chosen data mount and free space before restoring:
 
 ```bash
+mkdir -p /your/mounted/data/path
 findmnt -T /your/mounted/data/path
 df -h /your/mounted/data/path
 docker info --format '{{.DockerRootDir}}'
@@ -143,7 +144,9 @@ and migration instructions.
 
 To request allowlisting before the first sync, follow
 [Collect Information for Operations](docs/p2p-identity.md#collect-information-for-operations):
-use Geth's standard `devp2p key to-enode` command to read the public key, confirm
+use Geth's standard `devp2p key to-enode` command (run from Geth's official
+container image, so nothing extra is installed on the host) to read the public
+key, confirm
 fixed outbound IPs/CIDRs from your host and NAT configuration, and submit the
 public key/CIDRs to DogeOS operations. A single fixed IPv4 is submitted as `/32`.
 The guide includes the exact commands and an alternative using the running

@@ -37,7 +37,8 @@ The key helper only initializes/migrates/checks the private-key file. The custom
 public-key/enode/CIDR exporter and `L2RETH_P2P_SOURCE_CIDRS` setting were removed;
 remove that unused setting from existing `.env` files. The guide now covers
 standard `devp2p` key generation and offline public-key lookup before first
-sync, plus Reth's native startup log/local `admin_nodeInfo` for runtime checks.
+sync (run from Geth's official container image; no host install), plus Reth's
+native startup log/local `admin_nodeInfo` for runtime checks.
 Network operators confirm egress CIDRs separately; `L2RETH_P2P_PUBLIC_IP` is only an optional inbound address.
 `L2_P2P_PORT` now sets both the host and container TCP/UDP ports. P2P identity,
 NAT and port overrides in `L2RETH_EXTRA_ARGS` must move to the dedicated settings.
