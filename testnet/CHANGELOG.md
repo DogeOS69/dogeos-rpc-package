@@ -144,10 +144,14 @@ key and start:
 ./scripts/snapshot-group.sh start
 ```
 
-Both helpers write under `DATA_ROOT`: the key directory, a lock file and the
-restore journal. If your user cannot write there, which is the case when Docker
-created the directory, run both with `sudo` and use the same user for later
-runs.
+Run both helpers, and every later script, as the ordinary `docker`-group user
+that owns `DATA_ROOT`; they write the key directory, a lock file and the
+restore journal there. If `DATA_ROOT` belongs to root, which is the case when
+Docker created it or a script ran with `sudo`, `p2p-identity.sh init` stops and
+names the owner. Hand the directory over once, with the stack stopped
+(`docker compose stop`, then `sudo chown -R "$USER": /your/data/root`), or keep
+running every script with `sudo`. Do not mix the two (see
+[P2P Identity](docs/p2p-identity.md)).
 
 If your settings file is already at `testnet/.env.testnet`, record the layout
 in `testnet/` instead of the repository root, and rename the file with
@@ -225,6 +229,8 @@ during the maintenance window:
 ```bash
 docker compose stop
 sudo mv /recorded/absolute/data/root /your/mounted/data/path/dogeos-testnet
+# If it belongs to root, hand it to the operator user once (see above):
+sudo chown -R "$USER": /your/mounted/data/path/dogeos-testnet
 # Set DATA_ROOT=/your/mounted/data/path/dogeos-testnet in .env, then:
 ./scripts/p2p-identity.sh init
 ./scripts/snapshot-group.sh start
