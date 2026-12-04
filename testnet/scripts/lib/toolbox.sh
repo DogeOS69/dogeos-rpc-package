@@ -21,7 +21,7 @@
 # node images in docker-compose.yml; .github/workflows/toolbox-image.yml
 # publishes it. Keep the Compose service "toolbox" in step.
 # DOGEOS_TOOLBOX_IMAGE is a process-environment override, not an .env setting.
-TOOLBOX_IMAGE="${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0}"
+TOOLBOX_IMAGE="${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0@sha256:922fb8a79337826795fa420bae02e3c8992975893d3e3243bbb8b1d364ef4a30}"
 # This network directory; mounted read-only at the same path in every container.
 TOOLBOX_PACKAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 TOOLBOX_CONTEXT="$TOOLBOX_PACKAGE/toolbox"

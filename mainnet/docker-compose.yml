@@ -188,7 +188,7 @@ services:
   # builds it from toolbox/Dockerfile. Export DOGEOS_TOOLBOX_IMAGE in the
   # process environment to override it (do not set it in .env).
   toolbox:
-    image: ${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0}
+    image: ${DOGEOS_TOOLBOX_IMAGE:-ghcr.io/dogeos69/rpc-toolbox:0.1.0@sha256:922fb8a79337826795fa420bae02e3c8992975893d3e3243bbb8b1d364ef4a30}
     build: ./toolbox
     profiles: [tools]
     network_mode: none

@@ -197,7 +197,7 @@ IPC_VOLUME=$(docker inspect --format \
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"admin_nodeInfo","params":[]}' |
   docker run --rm -i --user 0:0 --network none -v "$IPC_VOLUME:/run/reth" \
     ghcr.io/dogeos69/rpc-toolbox:0.1.0 \
-    sh -c 'socat -T 5 - UNIX-CONNECT:/run/reth/reth.ipc | jq -r .result.enode'
+    sh -c 'socat -t 5 - UNIX-CONNECT:/run/reth/reth.ipc | jq -r .result.enode'
 ```
 
 If `IPC_VOLUME` is empty, the container predates the IPC volume; recreate it
