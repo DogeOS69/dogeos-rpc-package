@@ -489,7 +489,7 @@ if [ "$COMPONENT" = l2reth ]; then
   bash "$NETWORK_DIR/scripts/p2p-identity.sh" check --env-file "$ENV_FILE_ABS"
 fi
 mkdir -p "$DATA_ROOT_ABS"
-[ -w "$DATA_ROOT_ABS" ] || fail "DATA_ROOT is not writable by the current user: $DATA_ROOT_ABS"
+[ -w "$DATA_ROOT_ABS" ] || fail "DATA_ROOT is not writable by the current user: $DATA_ROOT_ABS; run as the user that owns it (see docs/p2p-identity.md)"
 if [ -n "$TARGET_DIR" ]; then
   TARGET_PARENT="$(dirname "$TARGET_DIR")"
   mkdir -p "$TARGET_PARENT"

@@ -12,6 +12,8 @@ KEY_TARGET = "/run/dogeos/l2reth-p2p.key"
 ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 # Public secp256k1 test vector, never an operational key.
 ONE = b"0" * 63 + b"1"
+# Directories p2p-identity.sh init creates under DATA_ROOT.
+DATA_DIRS = ("l2reth", "l1-interface")
 
 
 class IdentityTests(unittest.TestCase):
@@ -167,9 +169,27 @@ class IdentityTests(unittest.TestCase):
                           bindir=gnu_path(bindir))
         result = run_script("p2p-identity.sh", "init", env=env)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("permission denied: " + str(self.key.parent), result.stderr)
-        self.assertIn("sudo", result.stderr)
+        self.assertIn(f"DATA_ROOT {self.root} belongs to", result.stderr)
+        self.assertIn("sudo chown", result.stderr)
         self.assertFalse(self.key.exists())
+
+    def test_init_creates_data_directories_as_the_invoking_user(self):
+        root = self.root / "fresh"
+        self.data = root / "l2reth"
+        self.key = root / "l2reth-identity/discovery-secret"
+        write_executable(self.bindir / "docker", FAKE_DOCKER)
+        config_file = self.root / "config.json"
+        config_file.write_text(json.dumps(self.config()))
+        self.env.update({"TEST_CONFIG": str(config_file), "TEST_STOP": str(self.root / "stopped")})
+        output = self.assert_ok(run_script("p2p-identity.sh", "init", env=self.env))
+        self.assertIn("Generated new identity", output)
+        for name in DATA_DIRS:
+            path = root / name
+            self.assertTrue(path.is_dir(), name)
+            self.assertEqual(path.stat().st_uid, os.geteuid(), name)
+        self.assertEqual(self.key.stat().st_uid, os.geteuid())
+        if os.geteuid() != 0:
+            self.assertNotIn("running as root", output)
 
     def test_compose_normalization_omits_false_create_host_path(self):
         cfg = self.config()

@@ -79,10 +79,24 @@ causes an error; locate and explicitly import the original key. If your old
 setup passed a P2P key via `L2RETH_EXTRA_ARGS`, remove that override and import
 its key before continuing. The script will not silently rotate an identity.
 
-`init` creates the key directory under `DATA_ROOT`, and `snapshot-group.sh`
-later reads the key and writes its lock and journal there. If Docker created
-`DATA_ROOT`, it belongs to root: run both with `sudo`, and use the same user
-each time.
+`init` creates `DATA_ROOT`, the service data directories and the key
+directory as the user that runs it, and `snapshot-group.sh` later reads the key
+and writes its lock and journal there. Run every script as that same ordinary
+user (one in the `docker` group); `sudo` is not needed. The node containers run
+as root, so files they write inside the data directories belong to root; the
+scripts do not need to change those, but removing old restore backups by hand
+may need `sudo`.
+
+If `DATA_ROOT` already belongs to root (Docker created it at an earlier start,
+or a script ran with `sudo`), either keep running every script with `sudo`, or
+hand the directory to the operator user once, with the stack stopped:
+
+```bash
+sudo chown -R "$USER": /your/data/root
+```
+
+Do not mix the two: scripts run under `sudo` create root-owned files that the
+operator user cannot replace later.
 
 After migrating and checking the key, use staged startup during a maintenance
 window to recreate containers with the new mount. Then verify the public key
