@@ -314,14 +314,17 @@ HEIGHT=""
 UPSTREAM_HEIGHT=""
 
 if [ -n "$SNAPSHOT_URL" ]; then
-  echo "Using the snapshot given on the command line; skipping the index and"
-  echo "the image compatibility check."
   if [ "${DOGEOS_GROUP_RESTORE:-}" = 1 ]; then
+    # snapshot-group.sh already checked the group manifest and its images.
+    echo "Restoring the $COMPONENT archive pinned by the snapshot group (checked by snapshot-group.sh)."
     [ -n "${DOGEOS_GROUP_ENTRY:-}" ] || fail "group entry metadata is missing"
     printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -e --arg url "$SNAPSHOT_URL" --arg sha "$SNAPSHOT_SHA256" \
       '.archive.url == $url and .archive.sha256 == $sha' >/dev/null || fail "group entry does not match archive"
     SIZE_BYTES="$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -r '.archive.size_bytes')"
     UNCOMPRESSED_BYTES="$(printf '%s' "$DOGEOS_GROUP_ENTRY" | jqx -r '.archive.uncompressed_bytes')"
+  else
+    echo "Using the snapshot given on the command line; skipping the index and"
+    echo "the image compatibility check."
   fi
 else
   fetch_index

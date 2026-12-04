@@ -263,6 +263,11 @@ while their upstream catches up is expected. If the same error persists with
 no progress, follow [Check Synchronization Progress](docs/operations.md#check-synchronization-progress)
 for Dogecoin height/IBD queries, L1 indexing/replay indicators and failure clues.
 
+L1 Interface's RPC (`eth_blockNumber` on port `8547`) reports its synthetic
+chain height, not a Dogecoin height. It can rise at a steady rate while L1 is
+still behind, so do not read it as catch-up speed or compare it with L2
+heights; judge L1 progress by Dogecoin height and the L1 health endpoints.
+
 Ctrl-C interrupts the helper but leaves already-started containers running;
 downstream services are not automatically started. Run the same `start`
 command to resume. It first stops L1 and L2, so **do not use it merely to check

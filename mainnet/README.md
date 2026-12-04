@@ -195,6 +195,11 @@ docker compose logs --tail=100 -f dogecoin-node l1-interface l2reth-node
 Use [Check Synchronization Progress](docs/operations.md#check-synchronization-progress)
 to inspect Dogecoin height/IBD and L1 indexing/replay progress.
 
+L1 Interface's RPC (`eth_blockNumber` on port `8547`) reports its synthetic
+chain height, not a Dogecoin height. It can rise at a steady rate while L1 is
+still behind, so do not read it as catch-up speed or compare it with L2
+heights; judge L1 progress by Dogecoin height and the L1 health endpoints.
+
 After Ctrl-C, already-started containers keep running; re-run `start` to resume.
 It stops downstream services again, so do not use it as a status command.
 If restore failed, first [retry the saved group](docs/snapshots.md#restore-order-and-service-dependencies).
