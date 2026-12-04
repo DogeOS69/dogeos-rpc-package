@@ -27,6 +27,10 @@ TOOLBOX_PACKAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 TOOLBOX_CONTEXT="$TOOLBOX_PACKAGE/toolbox"
 TOOLBOX_HARDENING=(--cap-drop ALL --security-opt no-new-privileges --init)
 
+if ! declare -F fail >/dev/null; then
+  fail() { echo "ERROR: $*" >&2; exit 1; }
+fi
+
 in_toolbox() {
   [ "${DOGEOS_IN_TOOLBOX:-}" = 1 ]
 }

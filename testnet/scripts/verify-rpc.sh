@@ -25,6 +25,10 @@ check_fail() {
   exit 1
 }
 
+fail() {
+  check_fail "$@"
+}
+
 # vr_rpc <url> <label> <method> [params-json]: print the JSON result.
 vr_rpc() {
   local url="$1" label="$2" method="$3" params="${4:-[]}" body code status reply
