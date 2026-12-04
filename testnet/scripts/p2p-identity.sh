@@ -5,8 +5,8 @@
 #   ./scripts/p2p-identity.sh init [--env-file FILE] [--import-key FILE]
 #   ./scripts/p2p-identity.sh check [--env-file FILE]
 #
-# The private key is never printed. Needs bash, docker with Compose, jq (or
-# Docker, which runs a pinned jq image), flock and GNU coreutils.
+# The private key is never printed. Needs bash, docker with Compose, flock and
+# GNU coreutils; jq runs from the toolbox image (scripts/lib/toolbox.sh).
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -207,6 +207,7 @@ p2p_main() {
   config="$(docker compose -f "$P2P_ROOT/docker-compose.yml" --project-directory "$P2P_ROOT" \
     --env-file "$env_file" config --format json)" ||
     fail "docker compose cannot read the configuration for $env_file"
+  toolbox_start
   p2p_settings <<<"$config"
   if [ "$action" = init ]; then
     local note

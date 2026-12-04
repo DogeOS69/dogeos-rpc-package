@@ -57,9 +57,9 @@ Environment overrides:
   L2RETH_SNAPSHOT_URL, L2RETH_SNAPSHOT_SHA256, L2RETH_SNAPSHOT_CACHE_DIR
                           Earlier l2reth overrides; still honored.
 
-Requirements: bash, curl, docker, sha256sum, GNU tar, jq (run from the
-ghcr.io/jqlang/jq image when jq is not installed) and, for L1 Interface
-snapshots, the sqlite3 command-line tool.
+Requirements: bash 4.4+, docker with Compose v2 and GNU coreutils. curl, jq,
+GNU tar, sqlite3 and ssh-keygen run from the toolbox image
+(scripts/lib/toolbox.sh); nothing else needs to be installed on the host.
 
 Archives contain chain data only. Genesis, configuration, credentials, and
 peer settings always come from this package.
@@ -157,10 +157,9 @@ if [ -n "$SNAPSHOT_URL" ] || [ -n "$SNAPSHOT_SHA256" ]; then
 fi
 INDEX_URL="${INDEX_URL:-$DEFAULT_INDEX_BASE/$NETWORK/index.json}"
 
-require_command curl
 require_command docker
 require_command sha256sum
-require_command tar
+toolbox_start
 
 COMPOSE=(docker compose -f "$NETWORK_DIR/docker-compose.yml" --project-directory "$NETWORK_DIR" --env-file "$ENV_FILE_ABS")
 
@@ -203,6 +202,7 @@ PENDING_BACKUP=""
 PENDING_TARGET=""
 cleanup() {
   rm -rf "$TMP_DIR"
+  toolbox_cleanup
   # Interrupted between moving the current data aside and activating the
   # restored data: put the current data back.
   if [ -n "$PENDING_BACKUP" ] && [ ! -e "$PENDING_TARGET" ] && [ -d "$PENDING_BACKUP" ]; then
@@ -223,16 +223,15 @@ fetch_index() {
     https://*) ;;
     *) fail "snapshot index URL must use HTTPS: $INDEX_URL" ;;
   esac
-  curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH" "$INDEX_URL" ||
+  tb curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH" "$INDEX_URL" ||
     fail "cannot download snapshot index: $INDEX_URL"
 
   # Signature checking turns on once the package ships a signer list.
   local signers="$NETWORK_DIR/snapshots/allowed_signers"
   if [ -f "$signers" ]; then
-    require_command ssh-keygen
-    curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH.sig" "$INDEX_URL.sig" ||
+    tb curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX_PATH.sig" "$INDEX_URL.sig" ||
       fail "cannot download snapshot index signature: $INDEX_URL.sig"
-    ssh-keygen -Y verify -f "$signers" -I "$SIGNER_IDENTITY" \
+    tb --stdin ssh-keygen -Y verify -f "$signers" -I "$SIGNER_IDENTITY" \
       -n "$SIGNATURE_NAMESPACE" -s "$INDEX_PATH.sig" <"$INDEX_PATH" >/dev/null ||
       fail "snapshot index signature verification failed: $INDEX_URL"
     echo "Snapshot index signature verified."
@@ -375,7 +374,7 @@ check_upstream() {
         l1_rpc="$(compose_json | jqx -r '.services["l1-interface"].ports // [] | map(select(.target == 8545)) | first
           | if . == null then "" else
               "\((if (.host_ip // "") == "" or .host_ip == "0.0.0.0" then "127.0.0.1" else .host_ip end)):\(.published)" end')"
-        current="$(curl -fsS --max-time 3 -H 'content-type: application/json' \
+        current="$(tb curl -fsS --max-time 3 -H 'content-type: application/json' \
           --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
           "http://$l1_rpc" 2>/dev/null | jqx -r '.result // empty' 2>/dev/null || true)"
         case "$current" in 0x*) current=$((current)) ;; *) current="" ;; esac
@@ -560,7 +559,8 @@ if [ ! -f "$ARCHIVE_PATH" ]; then
   echo "Download cache:"
   echo "  $ARCHIVE_PATH"
   echo
-  curl --fail --location --retry 5 --retry-delay 3 --continue-at - \
+  toolbox_run --network bridge --mount "$CACHE_DIR" -- \
+    curl --fail --location --retry 5 --retry-delay 3 --continue-at - \
     --output "$PARTIAL_PATH" "$SNAPSHOT_URL"
   mv "$PARTIAL_PATH" "$ARCHIVE_PATH"
 else
@@ -618,7 +618,8 @@ mkdir "$STAGING_DIR"
 
 echo "Extracting snapshot to staging directory:"
 echo "  $STAGING_DIR"
-tar --extract --gzip --file "$ARCHIVE_PATH" --directory "$STAGING_DIR" \
+toolbox_run --mount "$CACHE_DIR:ro" --mount "$STAGING_DIR" -- \
+  tar --extract --gzip --file "$ARCHIVE_PATH" --directory "$STAGING_DIR" \
   --no-same-owner --strip-components="$STRIP_COMPONENTS"
 if [ "$STRIP_COMPONENTS" -eq 0 ]; then
   EXTRACTED="$STAGING_DIR/$ARCHIVE_ROOT"

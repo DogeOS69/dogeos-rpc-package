@@ -17,7 +17,8 @@ Start with the README for your network. It walks through host requirements,
 storage and `.env` settings, persistent P2P identity and IP/public-key allowlisting,
 choosing a snapshot group or syncing from scratch,
 ordered startup, and verification before serving RPC traffic. You need a Linux
-host with Docker Compose 2.24+ and Bash 4.4+ (no Python); the network guide lists all tools
+host with Docker Compose 2.24+ and Bash 4.4+; Python, jq, curl and other tools are not
+needed on the host (they run from a pinned helper image). The network guide lists all tools
 and memory/disk requirements.
 
 For an existing deployment, read that network's changelog before applying an

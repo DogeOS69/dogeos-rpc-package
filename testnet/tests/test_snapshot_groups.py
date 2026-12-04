@@ -761,7 +761,7 @@ on_sleep() {
 
     def test_http_credentials_never_appear_on_the_command_line(self):
         record = ('printf "%s\\n" "$*" > "$TEST_DIR/curl.args"\n'
-                  'for a in "$@"; do case "$a" in @*) cat "${a#@}" > "$TEST_DIR/curl.header" ;; esac; done\n'
+                  'case " $* " in *" -K - "*) cat > "$TEST_DIR/curl.header" ;; esac\n'
                   "printf '{}\\n200'\n")
         self.ok(self.http(record, "http://user%40x:pa%3Ass@node.invalid:22555/"))
         args = (self.dir / "curl.args").read_text()
@@ -770,7 +770,7 @@ on_sleep() {
         self.assertIn("http://node.invalid:22555/", args)
         import base64
         self.assertEqual((self.dir / "curl.header").read_text().strip(),
-                         "Authorization: Basic " + base64.b64encode(b"user@x:pa:ss").decode())
+                         'header = "Authorization: Basic ' + base64.b64encode(b"user@x:pa:ss").decode() + '"')
         self.ok(self.http(record, "http://node.invalid:22555/", "rpcuser", "secret"))
         self.assertNotIn("secret", (self.dir / "curl.args").read_text())
 

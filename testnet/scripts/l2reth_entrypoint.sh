@@ -20,8 +20,8 @@ esac
 set -f
 for flag in ${L2RETH_EXTRA_ARGS:-}; do
   case "$flag" in
-    --p2p-secret-key*|--nat|--nat=*|--port|--port=*|--discovery.port|--discovery.port=*|--instance|--instance=*|--with-unused-ports|--with-unused-ports=*)
-      echo "ERROR: use dedicated P2P settings instead of L2RETH_EXTRA_ARGS overrides." >&2
+    --p2p-secret-key*|--ipcpath|--ipcpath=*|--ipcdisable|--nat|--nat=*|--port|--port=*|--discovery.port|--discovery.port=*|--instance|--instance=*|--with-unused-ports|--with-unused-ports=*)
+      echo "ERROR: use dedicated P2P/IPC settings instead of L2RETH_EXTRA_ARGS overrides." >&2
       exit 1 ;;
   esac
 done
@@ -87,6 +87,7 @@ exec rollup-node node \
   --chain /l2reth/genesis/genesis.json \
   --datadir=/l2reth \
   --p2p-secret-key "$P2P_KEY_FILE" \
+  --ipcpath /run/reth/reth.ipc \
   --port "$P2P_PORT" --discovery.port "$P2P_PORT" \
   "$@" \
   --metrics=0.0.0.0:6060 \

@@ -3,12 +3,15 @@
 #
 # Usage: ./scripts/validate-data-archive.sh ARCHIVE --component dogecoin|l2reth --network mainnet|testnet
 #
-# Reads the member list only; nothing is extracted. Needs bash, GNU tar and awk.
+# Reads the member list only; nothing is extracted. On the host it runs in the
+# toolbox image (GNU tar); the archive is mounted read-only.
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
 
 VDA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=lib/toolbox.sh
+. "$VDA_DIR/lib/toolbox.sh"
 # shellcheck source=lib/tar-members.sh
 . "$VDA_DIR/lib/tar-members.sh"
 
@@ -116,5 +119,6 @@ vda_main() {
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  toolbox_reexec none "${BASH_SOURCE[0]}" "$@"
   vda_main "$@"
 fi

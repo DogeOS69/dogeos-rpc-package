@@ -11,8 +11,8 @@
 # --index-url is the schema-2 group catalog URL (default: SNAPSHOT_GROUP_INDEX_URL
 # or the published <network>/group-index.json). --force keeps existing data as
 # a backup; --no-start leaves services stopped after a restore. Needs bash 4.4+,
-# docker with Compose, curl, jq (or Docker, which runs a pinned jq image),
-# flock, GNU coreutils and, when the package ships a signer list, ssh-keygen.
+# docker with Compose, flock and GNU coreutils; curl, jq and ssh-keygen run
+# from the toolbox image (scripts/lib/toolbox.sh).
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -188,7 +188,7 @@ atomic_json() {
 
 # download_json <url> <path>: fetch metadata over HTTPS only.
 download_json() {
-  curl -fsSL --proto =https --proto-redir =https --max-filesize 20971520 --retry 3 -o "$2" "$1"
+  tb curl -fsSL --proto =https --proto-redir =https --max-filesize 20971520 --retry 3 -o "$2" "$1"
 }
 
 # fetch_catalog <url> <dir>: download, authenticate and validate the catalog;
@@ -206,9 +206,9 @@ fetch_catalog() {
       "schema-1 component snapshots are restored with scripts/restore-snapshot.sh"
   signers="$SG_ROOT/snapshots/allowed_signers"
   if [ -e "$signers" ]; then
-    curl -fsSL --proto =https --proto-redir =https -o "$path.sig" "$url.sig" ||
+    tb curl -fsSL --proto =https --proto-redir =https -o "$path.sig" "$url.sig" ||
       fail "cannot download the snapshot group catalog signature"
-    ssh-keygen -Y verify -f "$signers" -I dogeos-snapshots -n dogeos-snapshot-index \
+    tb --stdin ssh-keygen -Y verify -f "$signers" -I dogeos-snapshots -n dogeos-snapshot-index \
       -s "$path.sig" <"$path" || fail "snapshot group catalog signature verification failed"
   fi
   index="$(cat "$path")"
@@ -479,7 +479,8 @@ urldecode() {
 
 # http_json <url> [payload] [user] [password]: print the JSON body of an HTTP
 # 200 reply; return 1 for any other outcome. Redirects are not followed and
-# credentials never appear on a command line.
+# credentials never appear on a command line: curl reads the Authorization
+# header from a config on standard input.
 http_json() {
   local url="$1" payload="${2:-}" user="${3:-}" password="${4:-}" body code status=0 rest netloc args
   rest="${url#*://}"
@@ -494,10 +495,11 @@ http_json() {
   args=(-s -o /dev/stdout -w '\n%{http_code}' --max-time 10 -H 'Content-Type: application/json')
   [ -z "$payload" ] || args+=(--data-binary "$payload")
   if [ -n "$user" ] || [ -n "$password" ]; then
-    body="$(curl "${args[@]}" -H @<(printf 'Authorization: Basic %s\n' \
-      "$(printf '%s:%s' "$user" "$password" | base64 | tr -d '\n')") "$url" 2>/dev/null)" || status=$?
+    body="$(printf 'header = "Authorization: Basic %s"\n' \
+      "$(printf '%s:%s' "$user" "$password" | base64 | tr -d '\n')" |
+      tb --stdin curl -K - "${args[@]}" "$url" 2>/dev/null)" || status=$?
   else
-    body="$(curl "${args[@]}" "$url" 2>/dev/null)" || status=$?
+    body="$(tb curl "${args[@]}" "$url" 2>/dev/null)" || status=$?
   fi
   [ "$status" -eq 0 ] || return 1
   code="${body##*$'\n'}"
@@ -963,6 +965,7 @@ sg_main() {
   [ "${#positional[@]}" -ge 1 ] && [ "${#positional[@]}" -le 2 ] || { sg_usage >&2; exit 2; }
   action="${positional[0]}"
   group="${positional[1]:-}"
+  toolbox_start
   case "$action" in
     validate|validate-index)
       [ -n "$group" ] || fail "validate requires a manifest filename"
@@ -976,7 +979,7 @@ sg_main() {
         with_stack=1
       fi
       SG_TMP="$(mktemp -d)"
-      trap 'rm -rf "$SG_TMP"' EXIT
+      trap 'rm -rf "$SG_TMP"; toolbox_cleanup' EXIT
       list_groups "$index_url" "$SG_TMP" "$with_stack"
       return ;;
     start|restore) ;;
@@ -997,7 +1000,7 @@ sg_main() {
   else
     [ -n "$group" ] || fail "restore requires an explicit group id or latest"
     SG_TMP="$(mktemp -d)"
-    trap 'rm -rf "$SG_TMP"' EXIT
+    trap 'rm -rf "$SG_TMP"; toolbox_cleanup' EXIT
     resolve_restore_group "$group" "$index_url" "$SG_TMP"
     restore "$FETCHED_GROUP" "$force" "$no_start"
   fi

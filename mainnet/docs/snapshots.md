@@ -46,9 +46,9 @@ none triggers an automatic fallback to another group or a data reset.
 
 Use `--env-file PATH` for a different env file and `--index-url HTTPS_URL` for a
 catalog mirror. `SNAPSHOT_GROUP_INDEX_URL` is a process-environment override, not an
-`.env` service setting. The host needs Bash 4.4+, Docker
-Compose, curl, GNU tar/coreutils, `flock`, the `sqlite3` command-line tool and jq
-(or the pinned jq helper image). Python is not needed.
+`.env` service setting. The host needs only Docker with Compose, Bash 4.4+ and
+the base system utilities; curl, jq, GNU tar and sqlite3 run from the
+[helper tools image](../README.md#helper-tools-image).
 
 ## Independent Snapshots and Missing Components
 

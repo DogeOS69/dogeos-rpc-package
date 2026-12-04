@@ -7,8 +7,8 @@
 #
 # Defaults: --local-url http://127.0.0.1:8545, the published reference RPC,
 # --max-lag 5 (maximum absolute head difference), --samples 3 and --interval 30.
-# --block-number is an optional known block to compare, in decimal. Needs bash,
-# curl and jq (or Docker, which runs a pinned jq image).
+# --block-number is an optional known block to compare, in decimal. Runs in the
+# toolbox image (curl, jq) with host networking.
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -152,5 +152,7 @@ vr_main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   trap 'echo "Interrupted; verification did not complete." >&2; exit 130' INT
+  # Host networking, so local URLs such as http://127.0.0.1:8545 work.
+  toolbox_reexec host "${BASH_SOURCE[0]}" "$@"
   vr_main "$@"
 fi

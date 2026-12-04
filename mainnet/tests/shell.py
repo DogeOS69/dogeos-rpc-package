@@ -29,6 +29,8 @@ def environment(extra=None, bindir=None):
            if not k.startswith(("SNAPSHOT_", "L2RETH_SNAPSHOT_", "DOGEOS_GROUP_"))}
     if bindir is not None:
         env["PATH"] = str(bindir) + os.pathsep + env["PATH"]
+    # Run the toolbox tools (jq, curl, sqlite3, ...) directly, as inside the image.
+    env["DOGEOS_IN_TOOLBOX"] = "1"
     env.update(extra or {})
     return env
 

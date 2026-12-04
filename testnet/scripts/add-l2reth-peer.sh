@@ -12,8 +12,8 @@ uses Reth's local IPC admin API, resolves the enode hostname to a reachable IPv4
 address, removes any old endpoint with the same node ID, adds the new endpoint,
 and waits briefly for a P2P connection.
 
-Usage (in the testnet directory):
-  sudo ./scripts/add-l2reth-peer.sh [ENODE]
+Usage (in the testnet directory, as a user that may run docker):
+  ./scripts/add-l2reth-peer.sh [ENODE]
 
 The current l2-reth-bootnode-0 public enode is used when ENODE is omitted. You can
 also set NEW_ENODE instead of passing an argument.
@@ -21,12 +21,17 @@ also set NEW_ENODE instead of passing an argument.
 Optional environment variables:
   L2RETH_CONTAINER       Docker container name or ID (default: this
                          directory's l2reth-node container, from docker compose)
-  L2RETH_IPC_PATH        IPC path inside the container (default: /tmp/reth.ipc)
   PEER_CONNECT_TIMEOUT   TCP probe timeout in seconds (default: 3)
   PEER_VERIFY_TIMEOUT    P2P verification timeout in seconds (default: 30)
 
-Requires jq and socat (or a netcat that supports -U) on the Docker host.
+Needs only Docker and Bash on the host: the IPC client (socat) and jq run in
+the toolbox image, which mounts the node's IPC socket volume (/run/reth).
 EOF
+}
+
+fail() {
+  echo "ERROR: $1" >&2
+  exit "${2:-1}"
 }
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
@@ -39,68 +44,51 @@ if (( $# > 1 )); then
   exit 2
 fi
 
-container_ipc="${L2RETH_IPC_PATH:-/tmp/reth.ipc}"
+NETWORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=testnet/scripts/lib/toolbox.sh
+. "$NETWORK_DIR/scripts/lib/toolbox.sh"
+
+# The node's IPC socket, as the toolbox container sees it.
+IPC_DIR=/run/reth
+host_ipc="$IPC_DIR/reth.ipc"
 requested_enode="${1:-${NEW_ENODE:-$DEFAULT_ENODE}}"
 connect_timeout="${PEER_CONNECT_TIMEOUT:-3}"
 verify_timeout="${PEER_VERIFY_TIMEOUT:-30}"
 
-command -v docker >/dev/null 2>&1 || {
-  echo "ERROR: docker is required" >&2
-  exit 1
-}
+if ! in_toolbox; then
+  command -v docker >/dev/null 2>&1 || fail "docker is required"
 
-# Compose names the container <project>-l2reth-node-1; ask Compose for it.
-NETWORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-container="${L2RETH_CONTAINER:-$(docker compose --project-directory "$NETWORK_DIR" ps -q l2reth-node 2>/dev/null || true)}"
-[ -n "$container" ] || {
-  echo "ERROR: no running l2reth-node container for $NETWORK_DIR; set L2RETH_CONTAINER" >&2
-  exit 1
-}
+  # Compose names the container <project>-l2reth-node-1; ask Compose for it.
+  container="${L2RETH_CONTAINER:-$(docker compose --project-directory "$NETWORK_DIR" ps -q l2reth-node 2>/dev/null || true)}"
+  [ -n "$container" ] || fail "no running l2reth-node container for $NETWORK_DIR; set L2RETH_CONTAINER"
 
-command -v jq >/dev/null 2>&1 || {
-  echo "ERROR: jq is required on the Docker host" >&2
-  exit 1
-}
-if command -v socat >/dev/null 2>&1; then
-  ipc_client=socat
-elif command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -q -- '-U'; then
-  ipc_client=nc
-else
-  echo "ERROR: socat (or a netcat with -U support) is required to reach the Reth IPC socket;" >&2
-  echo "install it, for example: apt-get install socat" >&2
-  exit 1
+  if [[ "$requested_enode" =~ [[:space:]] ]]; then
+    echo "ERROR: the enode contains whitespace or an embedded line break" >&2
+    printf 'Value: %q\n' "$requested_enode" >&2
+    exit 2
+  fi
+
+  running="$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)"
+  [[ "$running" == "true" ]] || fail "container '$container' does not exist or is not running"
+
+  ipc_volume="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "'"$IPC_DIR"'"}}{{.Name}}{{end}}{{end}}' "$container")"
+  [ -n "$ipc_volume" ] ||
+    fail "container '$container' has no IPC volume at $IPC_DIR; recreate it with this package's
+compose file first: docker compose up -d l2reth-node"
+
+  echo "Container:       $container"
+  echo "IPC volume:      $ipc_volume"
+  # The rest runs in the toolbox image as root, the owner of the socket that
+  # Reth creates; the container has no capabilities and no other host access.
+  status=0
+  toolbox_run --root --network host --volume "source=$ipc_volume,target=$IPC_DIR" -- \
+    env PEER_CONNECT_TIMEOUT="$connect_timeout" PEER_VERIFY_TIMEOUT="$verify_timeout" \
+    bash "$NETWORK_DIR/scripts/add-l2reth-peer.sh" "$requested_enode" || status=$?
+  exit "$status"
 fi
 
-if [[ "$requested_enode" =~ [[:space:]] ]]; then
-  echo "ERROR: the enode contains whitespace or an embedded line break" >&2
-  printf 'Value: %q\n' "$requested_enode" >&2
-  exit 2
-fi
-
-running="$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)"
-if [[ "$running" != "true" ]]; then
-  echo "ERROR: container '$container' does not exist or is not running" >&2
-  exit 1
-fi
-
-container_pid="$(docker inspect -f '{{.State.Pid}}' "$container")"
-host_ipc="/proc/${container_pid}/root${container_ipc}"
-
-if [[ ! -S "$host_ipc" ]]; then
-  echo "ERROR: Reth IPC socket not found at $host_ipc" >&2
-  echo "Run this script as root/sudo, or override L2RETH_IPC_PATH if needed." >&2
-  exit 1
-fi
-
-echo "Container:       $container"
-echo "Container PID:   $container_pid"
-echo "IPC socket:      $host_ipc"
+[[ -S "$host_ipc" ]] || fail "Reth IPC socket not found at $host_ipc; is l2reth-node running this package's entrypoint?"
 echo "Requested enode: $requested_enode"
-
-fail() {
-  echo "ERROR: $1" >&2
-  exit "${2:-1}"
-}
 
 # Parse enode://<128-hex node ID>@<host>:<port>[?discport=...].
 enode_pattern='^enode://([^@/?#]*)@(\[[^]/?#]*\]|[^]:/?#[]*)(:([^/?#]*))?([/?#].*)?$'
@@ -150,11 +138,7 @@ ipc_rpc() {
   request_id=$((request_id + 1))
   payload="$(jq -nc --arg method "$method" --argjson params "$params" --argjson id "$request_id" \
     '{jsonrpc: "2.0", id: $id, method: $method, params: $params}')"
-  if [ "$ipc_client" = socat ]; then
-    coproc IPC { exec socat -t 15 - "UNIX-CONNECT:$host_ipc" 2>/dev/null; }
-  else
-    coproc IPC { exec nc -U "$host_ipc" 2>/dev/null; }
-  fi
+  coproc IPC { exec socat -t 15 - "UNIX-CONNECT:$host_ipc" 2>/dev/null; }
   printf '%s\n' "$payload" >&"${IPC[1]}"
   deadline=$((SECONDS + 15))
   while [ "$SECONDS" -lt "$deadline" ] && [ "${#response}" -lt 16777216 ]; do

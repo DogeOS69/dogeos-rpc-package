@@ -5,16 +5,26 @@ changelog in `mainnet/`.
 
 ## Unreleased
 
-The host tools no longer need Python. `p2p-identity`, `snapshot-group`,
+The host needs only Docker with Compose, Bash 4.4+ and the base system
+utilities; Python is no longer used. `p2p-identity`, `snapshot-group`,
 `verify-rpc`, `validate-data-archive` and `validate-l1-snapshot` are now Bash
 scripts with the same commands, options and checks: replace
 `python3 scripts/NAME.py` with `./scripts/NAME.sh` (for example
-`./scripts/snapshot-group.sh start`). `add-l2reth-peer.sh` talks to the Reth
-IPC socket through `socat` (or a netcat with `-U`). The host now needs Bash
-4.4+, `flock` and the `sqlite3` command-line tool (for L1 Interface snapshot
-restores) instead of Python; see [Before You Start](README.md#before-you-start).
+`./scripts/snapshot-group.sh start`). The scripts run jq, curl, sqlite3, GNU tar,
+ssh-keygen and socat from a pinned helper image, `ghcr.io/dogeos69/rpc-toolbox`, pulled
+on first use (or built from `toolbox/Dockerfile` while the tag is unpublished);
+none of these tools needs to be installed on the host. Run
+`./scripts/doctor.sh` to check a host; see [Helper Tools Image](README.md#helper-tools-image)
+and the [host requirements](README.md#before-you-start).
 Timestamps in snapshot metadata must use the `YYYY-MM-DDTHH:MM:SS[.fff]Z` form
 that published manifests already use.
+
+L2Reth now serves its admin IPC socket at `/run/reth/reth.ipc` in the
+`l2reth_ipc` Docker volume, which `add-l2reth-peer.sh` reaches through the helper
+image instead of `/proc` on the host. **Recreate the L2Reth container once**
+(`docker compose up -d l2reth-node`) before using `add-l2reth-peer.sh`; it then
+needs Docker access but not `sudo`. `L2RETH_IPC_PATH` was removed, and
+`L2RETH_EXTRA_ARGS` may not set `--ipcpath` or `--ipcdisable`.
 
 L2Reth now requires an independent persistent P2P key. **Before the first
 restart, snapshot restore or reset after this upgrade**, run

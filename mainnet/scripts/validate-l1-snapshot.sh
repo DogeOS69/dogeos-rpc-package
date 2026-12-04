@@ -10,8 +10,8 @@
 # This checks packaging and SQLite integrity, not protocol compatibility or
 # completeness of replay references. Publishers must also perform a
 # restore/start test with the compatible service image and its network
-# configuration. Needs bash, GNU tar/coreutils, awk, jq (or Docker) and, for
-# extracted data, the sqlite3 command-line tool.
+# configuration. On the host it runs in the toolbox image (GNU tar, jq,
+# sqlite3); paths given are mounted read-only.
 set -Eeuo pipefail
 shopt -s inherit_errexit
 export LC_ALL=C
@@ -277,5 +277,6 @@ vl1_main() {
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  toolbox_reexec none "${BASH_SOURCE[0]}" "$@"
   vl1_main "$@"
 fi

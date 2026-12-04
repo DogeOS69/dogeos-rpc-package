@@ -7,17 +7,9 @@
 # other variables. The scripts therefore always act on the same DATA_ROOT that
 # `docker compose up` uses.
 
-JQ_IMAGE="ghcr.io/jqlang/jq:1.7.1"
-
-# jq from the host, or from a pinned container image. Input must come from
-# stdin so the container variant can read it.
-jqx() {
-  if command -v jq >/dev/null 2>&1; then
-    jq "$@"
-  else
-    docker run --rm -i "$JQ_IMAGE" "$@"
-  fi
-}
+# jqx, tb, toolbox_run: helper tools from the pinned toolbox image.
+# shellcheck source=testnet/scripts/lib/toolbox.sh
+. "$(dirname "${BASH_SOURCE[0]}")/toolbox.sh"
 
 # resolve_env_file <arg-or-empty> <network-dir>: print the absolute env file
 # path, defaulting to .env in the network directory.

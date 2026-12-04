@@ -1,7 +1,8 @@
 # Persistent L2 P2P Identity and Allowlisting
 
 Run commands from this network directory using the same `.env` as deployment.
-The key helper needs Bash, Docker Compose, jq (or the pinned jq helper image) and `flock`.
+The key helper needs Bash, Docker Compose and `flock`; jq runs from the
+[helper tools image](../README.md#helper-tools-image).
 Initialization and checks resolve Compose configuration without a running node.
 Mainnet commands require the release configuration, which is not yet shipped.
 
@@ -185,19 +186,22 @@ From `enode://<public-key>@<address>:<port>`, copy the 128 hex characters betwee
 it is not an Ethereum account address. Never send the private-key file.
 
 If the startup log has rotated out, use the node's local `admin_nodeInfo` JSON-RPC
-method over IPC. On the Linux Docker host, an operator with Docker and root
-access can use standard `socat` and `jq` tools (install them if needed):
+method over IPC. L2Reth keeps its IPC socket in a Docker volume mounted at
+`/run/reth`; reach it from the helper tools image (socat and jq), as the
+peer-management helper does. No host tools or root login are needed:
 
 ```bash
-NODE_CONTAINER=$(docker compose ps -q l2reth-node)
-NODE_PID=$(docker inspect --format '{{.State.Pid}}' "$NODE_CONTAINER")
+IPC_VOLUME=$(docker inspect --format \
+  '{{range .Mounts}}{{if eq .Destination "/run/reth"}}{{.Name}}{{end}}{{end}}' \
+  "$(docker compose ps -q l2reth-node)")
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"admin_nodeInfo","params":[]}' |
-  sudo socat -T 5 - "UNIX-CONNECT:/proc/${NODE_PID}/root/tmp/reth.ipc" |
-  jq -r '.result.enode'
+  docker run --rm -i --user 0:0 --network none -v "$IPC_VOLUME:/run/reth" \
+    ghcr.io/dogeos69/rpc-toolbox:0.1.0 \
+    sh -c 'socat -T 5 - UNIX-CONNECT:/run/reth/reth.ipc | jq -r .result.enode'
 ```
 
-This accesses the container's existing IPC socket, as the peer-management helper
-does. Adjust the socket path only if you deliberately changed Reth's IPC setting.
+If `IPC_VOLUME` is empty, the container predates the IPC volume; recreate it
+with `docker compose up -d l2reth-node`.
 Do not enable `admin` on the public HTTP/WebSocket API for this query.
 Use the public-key portion of `result.enode`: in this pinned Reth version,
 [`result.id` is a hash](https://github.com/DogeOS69/reth/blob/972366a0bfc11cf6a0d5dc79d5e779cd81e32232/crates/rpc/rpc/src/admin.rs),

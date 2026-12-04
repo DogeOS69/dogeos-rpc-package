@@ -45,29 +45,46 @@ complete**. It is not a runnable mainnet installation today.
 ### Prerequisites
 
 Use a Linux host with Docker Engine running and Docker Compose **2.24+**.
-The host scripts are Bash only (no Python): they need Bash **4.4+**, curl,
-GNU tar/coreutils, jq, `flock` and `findmnt` (util-linux), and the `sqlite3`
-command-line tool for L1 Interface snapshot restores. Install these with your
-host's package manager before proceeding (on Debian/Ubuntu:
-`apt-get install curl jq sqlite3 util-linux`).
-Your login user must be able to run Docker commands. Check:
+Beyond Docker, the scripts need only Bash **4.4+** and the base utilities every
+mainstream distribution installs (GNU coreutils, util-linux, findutils, grep,
+sed, awk). Python, jq, curl, sqlite3, GNU tar, ssh-keygen and socat are **not**
+needed on the host: the scripts run them from a pinned helper image (see
+[Helper Tools Image](#helper-tools-image)). Your login user must be able to run
+Docker commands. From this directory (`mainnet/`), check the host; this also
+pulls the helper image:
 
 ```bash
-docker compose version
-docker info --format '{{.DockerRootDir}}'
-bash --version
-curl --version
-tar --version
-stat --version
-jq --version
-sqlite3 --version
-flock --version
-findmnt --version
+./scripts/doctor.sh
 ```
 
-`tar` and `stat` should report GNU versions. Run the deployment commands below
-in Bash. Allow outbound access to image registries, Dogecoin/L2 peers, Ethereum
-RPC and DA sources; snapshot/bootstrap downloads also require HTTPS access.
+Run the deployment commands below in Bash. Allow outbound access to image
+registries (Docker Hub for the node images, ghcr.io for the helper image), Dogecoin/L2 peers,
+Ethereum RPC and DA sources; snapshot/bootstrap downloads also require HTTPS
+access. macOS works for development only.
+
+#### Helper Tools Image
+
+The scripts run their helper tools from the `ghcr.io/dogeos69/rpc-toolbox` image, built
+from [toolbox/Dockerfile](toolbox/Dockerfile) and named in
+`scripts/lib/toolbox.sh` (the Compose service `toolbox`, profile `tools`, names
+the same image). Tools are delivered the same way as the node images, so their
+versions are identical on every host:
+
+- Containers run as your login user, with all Linux capabilities dropped and
+  `no-new-privileges`. Only `add-l2reth-peer.sh` runs as root, to reach the
+  L2Reth IPC socket in its Docker volume.
+- No container gets the Docker socket; the scripts run Docker and Compose on
+  the host.
+- Each step mounts only the paths it needs, at the same paths; archive and
+  data validators run read-only and without network. Metadata downloads and
+  RPC checks use host networking.
+- The image is pulled on first use. Releases pin it by digest; a tag that is
+  not published yet is built locally from `toolbox/Dockerfile` instead. Hosts
+  without registry access can transfer it with `docker save` and `docker load`.
+
+Diagnostic commands in these guides use curl and jq. On a host without them,
+run them from the image, for example
+`docker run --rm -i --network host ghcr.io/dogeos69/rpc-toolbox:0.1.0 jq .`.
 
 ### Configure and Check Storage
 
