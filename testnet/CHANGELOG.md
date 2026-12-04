@@ -3,7 +3,7 @@
 Each entry states what testnet operators must do. Mainnet has its own
 changelog in `mainnet/`.
 
-## Unreleased
+## v0.2.0-testnet
 
 The host needs only Docker with Compose, Bash 4.4+ and the base system
 utilities; Python is no longer used. `p2p-identity`, `snapshot-group`,
@@ -266,7 +266,7 @@ not affected.
 
 The entries below predate the `testnet/` directory: their commands run in the
 repository root with `--env-file .env.testnet`. These are historical release instructions, not the current startup/recovery
-procedure. On the current layout use the Unreleased instructions above and
+procedure. On the current layout use the v0.2.0-testnet instructions above and
 [Snapshots and Recovery](docs/snapshots.md).
 
 ## Testnet: L2Reth v0.3.0-beta.1c (Galileo, Galileo V2, and Tsuki)
