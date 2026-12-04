@@ -38,8 +38,8 @@ fail() {
 
 permission_fail() {
   # A local path; command lines and URLs are never printed.
-  fail "permission denied: $1. Run as a user that can write DATA_ROOT" \
-    "(for example with sudo), the same one that ran p2p-identity.sh init"
+  fail "permission denied: $1. Run every script as the user that owns DATA_ROOT" \
+    "(the user that created it and ran p2p-identity.sh init); see docs/p2p-identity.md"
 }
 
 service_of() {

@@ -27,8 +27,27 @@ fail() {
 
 permission_fail() {
   # A local path, never key material.
-  fail "permission denied: $1. Run as a user that can write DATA_ROOT and read the key" \
-    "(for example with sudo), and use the same user for snapshot-group.sh"
+  fail "permission denied: $1. Run every script as the user that owns DATA_ROOT" \
+    "(the user that created it and ran p2p-identity.sh init); see docs/p2p-identity.md"
+}
+
+# prepare_data_root <dir>: create DATA_ROOT and the Dogecoin, L2Reth and L1 Interface
+# data directories as the invoking user. Otherwise Docker creates them as root
+# at first start, and later script runs (restore, journal, lock) would need
+# root. Existing directories are left as they are.
+prepare_data_root() {
+  local root="$1" dir owner
+  mkdir -p "$root" 2>/dev/null || permission_fail "$root"
+  if [ ! -w "$root" ] || [ ! -x "$root" ]; then
+    owner="$(stat -c %U "$root" 2>/dev/null || echo another user)"
+    fail "DATA_ROOT $root belongs to $owner and is not writable by $(id -un)." \
+      "Run the scripts as $owner, or give the directory to this user once:" \
+      "sudo chown $(id -un): $root"
+  fi
+  for dir in dogecoin l2reth l1-interface; do
+    [ -e "$root/$dir" ] || [ -L "$root/$dir" ] || mkdir "$root/$dir" 2>/dev/null ||
+      permission_fail "$root/$dir"
+  done
 }
 
 # is_within <path> <base>: whether path is base or below it.
@@ -224,9 +243,14 @@ p2p_main() {
   p2p_settings <<<"$config"
   if [ "$action" = init ]; then
     local note
+    prepare_data_root "$(dirname "$L2_DATA_PATH")"
     note="$(initialize "$KEY_PATH" "$L2_DATA_PATH" "$import_key")" || exit 1
     echo "$note; private key is not displayed"
     echo "Back up the private key securely. See docs/p2p-identity.md for native node information and allowlisting."
+    if [ "$(id -u)" = 0 ]; then
+      echo "NOTE: running as root, so DATA_ROOT and the key belong to root. Run the other scripts as root too," \
+        "or chown DATA_ROOT and the key to the user that runs them (see docs/p2p-identity.md)."
+    fi
   else
     read_key "$KEY_PATH" >/dev/null || exit 1
     echo "Persistent P2P identity valid"

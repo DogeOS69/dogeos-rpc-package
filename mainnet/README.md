@@ -49,8 +49,13 @@ Beyond Docker, the scripts need only Bash **4.4+** and the base utilities every
 mainstream distribution installs (GNU coreutils, util-linux, findutils, grep,
 sed, awk). Python, jq, curl, sqlite3, GNU tar, ssh-keygen and socat are **not**
 needed on the host: the scripts run them from a pinned helper image (see
-[Helper Tools Image](#helper-tools-image)). Your login user must be able to run
-Docker commands. From this directory (`mainnet/`), check the host; this also
+[Helper Tools Image](#helper-tools-image)). Run everything as one ordinary login
+user that can use Docker: add it to the `docker` group
+([Docker's post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/))
+and log in again; `sudo` is not needed. As with any Docker deployment, that
+group grants root-equivalent access to the host. Use the same user for every
+script: it creates `DATA_ROOT` and owns the P2P key, snapshot cache and
+restore journal there. From this directory (`mainnet/`), check the host; this also
 pulls the helper image:
 
 ```bash
@@ -122,6 +127,11 @@ df -h /your/mounted/data/path
 docker info --format '{{.DockerRootDir}}'
 docker compose config --quiet
 ```
+
+Create `DATA_ROOT` as the user that will run the scripts (`mkdir -p`, without
+`sudo`); `p2p-identity.sh init` then creates the service directories inside it
+as the same user. If only root can write the mount point, create the directory
+once with `sudo mkdir -p PATH && sudo chown "$USER": PATH`.
 
 Allow room for downloaded archives, extracted data, retained backups and chain
 growth. The configuration check must pass before continuing; it fails in the
