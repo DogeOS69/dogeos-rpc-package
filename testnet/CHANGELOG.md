@@ -26,6 +26,14 @@ image instead of `/proc` on the host. **Recreate the L2Reth container once**
 needs Docker access but not `sudo`. `L2RETH_IPC_PATH` was removed, and
 `L2RETH_EXTRA_ARGS` may not set `--ipcpath` or `--ipcdisable`.
 
+Run the scripts as one ordinary user in the `docker` group; `sudo` is not
+needed. `p2p-identity.sh init` now creates `DATA_ROOT` and the service data
+directories as that user, and stops with the owner's name and a one-time
+`chown` command when `DATA_ROOT` belongs to someone else. On a node where
+`DATA_ROOT` already belongs to root, either keep running every script with
+`sudo` or hand the directory over once; do not mix the two (see
+[P2P Identity](docs/p2p-identity.md)).
+
 L2Reth now requires an independent persistent P2P key. **Before the first
 restart, snapshot restore or reset after this upgrade**, run
 `./scripts/p2p-identity.sh init` with the existing data still present.
